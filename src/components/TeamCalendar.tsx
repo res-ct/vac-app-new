@@ -1,8 +1,9 @@
 import React, { useState, useMemo, useEffect } from 'react';
-import { Calendar, ChevronLeft, ChevronRight, ChevronDown } from 'lucide-react';
+import { Calendar, ChevronLeft, ChevronRight, ChevronDown, FileSpreadsheet } from 'lucide-react';
 import { useAppContext } from '../context/AppContext';
 import { isWeekend, isSameDay, parseDateLocal, parseDateLocalObj } from '../lib/utils';
 import { MONTHS_SHORT, FULL_MONTHS } from '../lib/constants';
+import { exportVacationsTableToExcel } from '../lib/excelExport';
 
 export const TeamCalendar = ({ currentMonthDate, onPrev, onNext, viewMode, setViewMode, localDraft }: any) => {
     const { vacations, users, departments, currentUser, holidays } = useAppContext();
@@ -58,6 +59,27 @@ export const TeamCalendar = ({ currentMonthDate, onPrev, onNext, viewMode, setVi
                     </div>
                     {currentUser.role === 'ceo' && (<div className="flex bg-gray-100 p-1 rounded-lg"><button onClick={()=>setCeoFilter('direct')} className={`px-3 py-1.5 text-xs font-medium rounded-md transition-all ${ceoFilter==='direct'?'bg-white text-purple-600 shadow-sm':'text-gray-500 hover:text-gray-700'}`}>Мои подчиненные</button><button onClick={()=>setCeoFilter('all')} className={`px-3 py-1.5 text-xs font-medium rounded-md transition-all ${ceoFilter==='all'?'bg-white text-purple-600 shadow-sm':'text-gray-500 hover:text-gray-700'}`}>Все сотрудники</button></div>)}
                     <div className="flex bg-gray-100 p-1 rounded-lg"><button onClick={()=>setViewMode('month')} className={`px-3 py-1.5 text-xs font-medium rounded-md transition-all ${viewMode==='month'?'bg-white text-blue-600 shadow-sm':'text-gray-500 hover:text-gray-700'}`}>Месяц</button><button onClick={()=>setViewMode('quarter')} className={`px-3 py-1.5 text-xs font-medium rounded-md transition-all ${viewMode==='quarter'?'bg-white text-blue-600 shadow-sm':'text-gray-500 hover:text-gray-700'}`}>Квартал</button><button onClick={()=>setViewMode('year')} className={`px-3 py-1.5 text-xs font-medium rounded-md transition-all ${viewMode==='year'?'bg-white text-blue-600 shadow-sm':'text-gray-500 hover:text-gray-700'}`}>Год</button></div>
+                    {(currentUser.role === 'admin' || currentUser.role === 'ceo' || currentUser.role === 'manager') && (
+                        <button
+                            onClick={() => {
+                                const exportUsers = currentUser.role === 'ceo' && ceoFilter === 'direct'
+                                    ? Object.values(usersByDept).flat()
+                                    : users;
+                                exportVacationsTableToExcel({
+                                    users: exportUsers,
+                                    vacations,
+                                    holidays,
+                                    year,
+                                    department: selectedDeptFilter,
+                                });
+                            }}
+                            className="flex items-center gap-1.5 bg-emerald-600 hover:bg-emerald-700 text-white px-3 py-1.5 rounded-lg text-xs font-medium shadow-2xs transition-colors"
+                            title={`Скачать таблицу отпусков за ${year} год (Excel)`}
+                        >
+                            <FileSpreadsheet className="w-3.5 h-3.5" />
+                            Excel ({year})
+                        </button>
+                    )}
                     <div className="flex gap-1"><button onClick={onPrev} className="p-2 hover:bg-gray-100 rounded-full text-gray-600"><ChevronLeft className="w-5 h-5"/></button><button onClick={onNext} className="p-2 hover:bg-gray-100 rounded-full text-gray-600"><ChevronRight className="w-5 h-5"/></button></div>
                 </div>
             </div>

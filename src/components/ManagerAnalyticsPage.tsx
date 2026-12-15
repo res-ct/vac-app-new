@@ -1,8 +1,9 @@
 import React, { useState } from 'react';
-import { ArrowLeft, Users, TrendingUp, PieChart, AlertCircle, CheckCircle, Building, Calendar, ChevronLeft, ChevronRight } from 'lucide-react';
+import { ArrowLeft, Users, TrendingUp, PieChart, AlertCircle, CheckCircle, Building, Calendar, ChevronLeft, ChevronRight, FileSpreadsheet } from 'lucide-react';
 import { useAppContext } from '../context/AppContext';
 import { countBillableDaysForYear, calculateUserVacationStatsForYear } from '../lib/utils';
 import { CURRENT_YEAR } from '../lib/constants';
+import { exportVacationsTableToExcel } from '../lib/excelExport';
 
 export const ManagerAnalyticsPage = ({ onBack }: any) => {
     const { currentUser, users, vacations, holidays, departments } = useAppContext();
@@ -85,6 +86,20 @@ export const ManagerAnalyticsPage = ({ onBack }: any) => {
                             </select>
                         </div>
                     )}
+                    <button
+                        onClick={() => exportVacationsTableToExcel({
+                            users,
+                            vacations,
+                            holidays,
+                            year: selectedYear,
+                            department: selectedDept,
+                        })}
+                        className="flex items-center gap-2 bg-emerald-600 hover:bg-emerald-700 text-white px-4 py-2 rounded-lg text-sm font-medium shadow-sm transition-colors"
+                        title={`Скачать таблицу отпусков за ${selectedYear} год в Excel`}
+                    >
+                        <FileSpreadsheet className="w-4 h-4" />
+                        Скачать таблицу (Excel)
+                    </button>
                 </div>
             </div>
             <div className="grid grid-cols-1 md:grid-cols-3 gap-6"><div className="bg-white p-6 rounded-xl shadow-sm border border-gray-200"><div className="flex items-center justify-between mb-4"><h3 className="text-gray-500 font-medium text-sm">Всего сотрудников</h3><Users className="w-5 h-5 text-emerald-500" /></div><div className="text-3xl font-bold text-gray-800">{totalUsers}</div></div><div className="bg-white p-6 rounded-xl shadow-sm border border-gray-200"><div className="flex items-center justify-between mb-4"><h3 className="text-gray-500 font-medium text-sm">Самый нагруженный месяц ({selectedYear})</h3><TrendingUp className="w-5 h-5 text-amber-500" /></div><div className="text-3xl font-bold text-gray-800 capitalize">{peakMonth}</div></div><div className="bg-white p-6 rounded-xl shadow-sm border border-gray-200"><div className="flex items-center justify-between mb-4"><h3 className="text-gray-500 font-medium text-sm">Использовано дней ({selectedYear})</h3><PieChart className="w-5 h-5 text-blue-500" /></div><div className="text-3xl font-bold text-gray-800">{totalDaysPlanned}</div></div></div>

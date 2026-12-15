@@ -1,5 +1,5 @@
 import React, { useState, useRef, useEffect, useMemo } from 'react';
-import { Users, Download, FileText, Upload, UserPlus, CheckSquare, Square, Pencil, Trash2, AlertTriangle, Briefcase, PieChart, PlusCircle, ArrowUpDown, ChevronLeft, ChevronRight, Calendar, Sparkles, X } from 'lucide-react';
+import { Users, Download, FileText, FileSpreadsheet, Upload, UserPlus, CheckSquare, Square, Pencil, Trash2, AlertTriangle, Briefcase, PieChart, PlusCircle, ArrowUpDown, ChevronLeft, ChevronRight, Calendar, Sparkles, X } from 'lucide-react';
 import { useAppContext } from '../context/AppContext';
 import { ConfirmModal } from './ConfirmModal';
 import { CarryOverModal } from './CarryOverModal';
@@ -7,6 +7,7 @@ import { addDoc, collection, updateDoc, doc, deleteDoc, writeBatch } from 'fireb
 import { db, appId } from '../firebase';
 import { CURRENT_YEAR, FULL_MONTHS } from '../lib/constants';
 import { countBillableDays, calculateUserVacationStatsForYear, calculateSuggestedCarryOver, calculateAccruedQuotaForYear } from '../lib/utils';
+import { exportVacationsTableToExcel } from '../lib/excelExport';
 
 export const UserManagement = () => {
     const { users, departments, vacations, holidays, logAction } = useAppContext();
@@ -62,6 +63,15 @@ export const UserManagement = () => {
             row += `${totalUsed},${totalAllowance - totalUsed}\n`; csvContent += row; 
         }); 
         const blob = new Blob(["\uFEFF" + csvContent], { type: 'text/csv;charset=utf-8;' }); const link = document.createElement('a'); link.href = URL.createObjectURL(blob); link.setAttribute('download', `Vacation_Schedule_${selectedYear}.csv`); document.body.appendChild(link); link.click(); document.body.removeChild(link); 
+    };
+
+    const handleExportExcelTable = () => {
+        exportVacationsTableToExcel({
+            users,
+            vacations,
+            holidays,
+            year: selectedYear,
+        });
     };
     
     const handleFileUpload = (e: any) => { 
@@ -177,6 +187,7 @@ export const UserManagement = () => {
 
                 <div className="flex gap-2 flex-wrap">
                     <button onClick={downloadTemplate} className="bg-white border border-gray-300 text-gray-600 text-xs font-medium px-3 py-2 rounded-lg hover:bg-gray-50 flex items-center gap-2" title="Скачать шаблон"><Download className="w-3 h-3" /> Шаблон</button>
+                    <button onClick={handleExportExcelTable} className="bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-medium px-3 py-2 rounded-lg flex items-center gap-2 shadow-2xs transition-colors" title={`Скачать таблицу отпусков за ${selectedYear} год (Excel)`}><FileSpreadsheet className="w-3.5 h-3.5" /> Таблица отпусков (Excel)</button>
                     <button onClick={handleExportSchedule} className="bg-white border border-gray-300 text-green-700 text-xs font-medium px-3 py-2 rounded-lg hover:bg-green-50 flex items-center gap-2" title="Экспорт графика (CSV)"><FileText className="w-3 h-3" /> Экспорт графика</button>
                     <button onClick={() => fileInputRef.current?.click()} className="bg-white border border-gray-300 text-gray-700 text-xs font-medium px-3 py-2 rounded-lg hover:bg-gray-50 flex items-center gap-2"><Upload className="w-3 h-3" /> Импорт</button>
                     <input type="file" ref={fileInputRef} onChange={handleFileUpload} accept=".csv" className="hidden" />
