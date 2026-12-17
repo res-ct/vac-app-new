@@ -591,8 +591,8 @@ export const TeamCalendar = ({ currentMonthDate, setCurrentMonthDate, onPrev, on
                     </div>
                 </div>
 
-                {/* Scrollable Matrix Container with Sticky Top Header + Sticky Left Column */}
-                <div className="overflow-auto max-h-[600px] relative">
+                {/* Horizontally Scrollable Matrix Container with Sticky Left Column */}
+                <div className="overflow-x-auto relative">
                     <div className="w-max min-w-full">
                         {/* Sticky Header (Dates + Daily Load Counter Row) */}
                         <div className="sticky top-0 z-30 bg-gray-50 border-b border-gray-200 shadow-2xs">

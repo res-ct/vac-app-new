@@ -3,6 +3,7 @@ import { Clock, Check, X, AlertTriangle, Info, Ban, ChevronDown, ChevronRight, C
 import { useAppContext } from '../context/AppContext';
 import { countBillableDays, parseDateLocalObj, parseDateLocal, formatShortName } from '../lib/utils';
 import { ConfirmModal } from './ConfirmModal';
+import { ViewportModal } from './ViewportModal';
 import emailjs from '@emailjs/browser';
 
 export const ManagerApprovals = ({ onUpdateVacation }: any) => {
@@ -13,16 +14,17 @@ export const ManagerApprovals = ({ onUpdateVacation }: any) => {
     const [showApprovedList, setShowApprovedList] = useState<boolean>(false);
     const [cancelModal, setCancelModal] = useState<any>(null);
     const [cancelReason, setCancelReason] = useState<string>('');
+    const [modalAnchorY, setModalAnchorY] = useState<number | null>(null);
 
     useEffect(() => {
-        if (rejectModal || newEmployeeModal || overlapModal || cancelModal) {
+        if (rejectModal || newEmployeeModal || overlapModal) {
             if ('parentIFrame' in window && (window as any).parentIFrame) {
                 (window as any).parentIFrame.scrollToOffset(0, 0);
             } else {
                 window.scrollTo({ top: 0, behavior: 'smooth' });
             }
         }
-    }, [rejectModal, newEmployeeModal, overlapModal, cancelModal]);
+    }, [rejectModal, newEmployeeModal, overlapModal]);
 
     const pendingRequests = useMemo(() => {
         return vacations.filter((v: any) => {
@@ -230,7 +232,8 @@ export const ManagerApprovals = ({ onUpdateVacation }: any) => {
                                     </div>
                                     <button
                                         type="button"
-                                        onClick={() => {
+                                        onClick={(e) => {
+                                            setModalAnchorY(e.clientY);
                                             setCancelReason('');
                                             setCancelModal(vac);
                                         }}
@@ -247,8 +250,15 @@ export const ManagerApprovals = ({ onUpdateVacation }: any) => {
 
             <ConfirmModal isOpen={!!rejectModal} title="Отклонение" message={`Отклонить заявку сотрудника?`} confirmText="Отклонить" isDanger={true} onConfirm={confirmReject} onCancel={() => setRejectModal(null)} />
             
-            {cancelModal && (
-                <div className="fixed inset-0 bg-black/50 z-50 flex items-start justify-center pt-28 p-4 backdrop-blur-sm animate-fadeIn">
+            <ViewportModal
+                isOpen={!!cancelModal}
+                onClose={() => {
+                    setCancelModal(null);
+                    setCancelReason('');
+                }}
+                anchorY={modalAnchorY}
+            >
+                {cancelModal && (
                     <div className="bg-white rounded-xl shadow-xl max-w-md w-full p-6 border border-gray-200">
                         <div className="flex items-center gap-3 mb-3">
                             <div className="w-10 h-10 rounded-full bg-red-100 text-red-600 flex items-center justify-center flex-shrink-0">
@@ -296,8 +306,8 @@ export const ManagerApprovals = ({ onUpdateVacation }: any) => {
                             </button>
                         </div>
                     </div>
-                </div>
-            )}
+                )}
+            </ViewportModal>
 
             {newEmployeeModal && (
                 <div className="fixed inset-0 bg-black/50 z-50 flex items-start justify-center pt-32 p-4 backdrop-blur-sm animate-fadeIn">

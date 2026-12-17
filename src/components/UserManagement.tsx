@@ -12,7 +12,7 @@ import { exportVacationsTableToExcel } from '../lib/excelExport';
 export const UserManagement = () => {
     const { users, departments, vacations, holidays, logAction } = useAppContext();
     const [selectedYear, setSelectedYear] = useState<number>(CURRENT_YEAR);
-    const [isAdding, setIsAdding] = useState(false), [editingUser, setEditingUser] = useState<any>(null), [formData, setFormData] = useState({ name: '', email: '', department: departments[0] || '', position: '', hireDate: '', yearlyAllowance: 28, carryOverDays: 0, role: 'employee', password: '123' });
+    const [isAdding, setIsAdding] = useState(false), [editingUser, setEditingUser] = useState<any>(null), [formData, setFormData] = useState({ name: '', email: '', telegramId: '', department: departments[0] || '', position: '', hireDate: '', yearlyAllowance: 28, carryOverDays: 0, role: 'employee', password: '123' });
     const fileInputRef = useRef<HTMLInputElement>(null);
     const [confirmDelete, setConfirmDelete] = useState<any>(null), [confirmDeleteAll, setConfirmDeleteAll] = useState(false), [importInfo, setImportInfo] = useState<any>(null), [selectedIds, setSelectedIds] = useState<number[]>([]), [bulkModal, setBulkModal] = useState<any>(null), [bulkValue, setBulkValue] = useState('');
     const [carryOverModalUser, setCarryOverModalUser] = useState<any>(null);
@@ -28,8 +28,8 @@ export const UserManagement = () => {
         }
     }, [bulkModal, confirmDelete, confirmDeleteAll]);
 
-    const resetForm = () => { setFormData({ name: '', email: '', department: departments[0] || '', position: '', hireDate: '', yearlyAllowance: 28, carryOverDays: 0, role: 'employee', password: '123' }); setEditingUser(null); setIsAdding(false); };
-    const handleEdit = (user: any) => { setEditingUser(user); setFormData({ ...user }); setIsAdding(true); };
+    const resetForm = () => { setFormData({ name: '', email: '', telegramId: '', department: departments[0] || '', position: '', hireDate: '', yearlyAllowance: 28, carryOverDays: 0, role: 'employee', password: '123' }); setEditingUser(null); setIsAdding(false); };
+    const handleEdit = (user: any) => { setEditingUser(user); setFormData({ ...user, telegramId: user.telegramId || '' }); setIsAdding(true); };
     
     const handleDelete = async () => { if (confirmDelete && confirmDelete._docId) { await deleteDoc(doc(db, 'artifacts', appId, 'public', 'data', 'users', confirmDelete._docId)); logAction('DELETE_USER', `Удален сотрудник: ${confirmDelete.name}`, confirmDelete.id, confirmDelete); setConfirmDelete(null); } };
     const handleSubmit = async (e: any) => { 
@@ -47,7 +47,7 @@ export const UserManagement = () => {
     };
 
     const handleDeleteAllUsers = async () => { const batch = writeBatch(db); const usersToDelete = users.filter((u: any) => u.role !== 'admin'); usersToDelete.forEach((u: any) => { if (u._docId) batch.delete(doc(db, 'artifacts', appId, 'public', 'data', 'users', u._docId)); }); await batch.commit(); logAction('DELETE_ALL_USERS', `Удалены все сотрудники`); setConfirmDeleteAll(false); };
-    const downloadTemplate = () => { const headers = "ФИО,Отдел,Роль (employee/manager/ceo),Дата найма (YYYY-MM-DD),Email\nИван Петров,IT Отдел,employee,2024-01-15,ivan@example.com"; const blob = new Blob([headers], { type: 'text/csv;charset=utf-8;' }); const link = document.createElement('a'); link.href = URL.createObjectURL(blob); link.setAttribute('download', 'employees_template.csv'); document.body.appendChild(link); link.click(); document.body.removeChild(link); };
+    const downloadTemplate = () => { const headers = "ФИО,Отдел,Роль (employee/manager/ceo),Дата найма (YYYY-MM-DD),Email,Telegram ID\nИван Петров,IT Отдел,employee,2024-01-15,ivan@example.com,123456789"; const blob = new Blob([headers], { type: 'text/csv;charset=utf-8;' }); const link = document.createElement('a'); link.href = URL.createObjectURL(blob); link.setAttribute('download', 'employees_template.csv'); document.body.appendChild(link); link.click(); document.body.removeChild(link); };
     
     const handleExportSchedule = () => { 
         let csvContent = `,,Остаток отпуска на 31.12.${selectedYear - 1},`; FULL_MONTHS.forEach(m => csvContent += `${m},,,,`); csvContent += `Суммарное количество в графике,Остаток дней неиспользованных дней отпуска на 31.12.${selectedYear}\n,,,`; FULL_MONTHS.forEach(() => csvContent += "дата начала,дата окончания,кол-во дней,согласование руководителя,"); csvContent += ",,\n"; 
@@ -83,8 +83,8 @@ export const UserManagement = () => {
                 if (parts.length >= 2 && index > 0 && parts[0]) { 
                     const name = parts[0], dept = parts[1] || 'Без отдела'; 
                     if (dept !== 'Без отдела' && !departments.includes(dept)) newDeptsToCreate.add(dept);
-                    const role = parts[2] === 'manager' ? 'manager' : parts[2] === 'ceo' ? 'ceo' : 'employee', date = parts[3] || new Date().toISOString().split('T')[0], email = parts[4] || '', avatar = name.split(' ').map(n => n[0]).join('').toUpperCase().substring(0,2); 
-                    newUsers.push({ id: Date.now() + index, name, department: dept, email, role, yearlyAllowance: 28, carryOverDays: 0, hireDate: date, password: '123', avatar }); 
+                    const role = parts[2] === 'manager' ? 'manager' : parts[2] === 'ceo' ? 'ceo' : 'employee', date = parts[3] || new Date().toISOString().split('T')[0], email = parts[4] || '', telegramId = parts[5] || '', avatar = name.split(' ').map(n => n[0]).join('').toUpperCase().substring(0,2); 
+                    newUsers.push({ id: Date.now() + index, name, department: dept, email, telegramId, role, yearlyAllowance: 28, carryOverDays: 0, hireDate: date, password: '123', avatar }); 
                 } 
             }); 
             if (newUsers.length > 0) { 
@@ -201,6 +201,7 @@ export const UserManagement = () => {
                     <form onSubmit={handleSubmit} className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
                         <div className="flex flex-col"><label className="text-xs text-gray-500 font-semibold mb-1 uppercase">ФИО</label><input type="text" required value={formData.name} onChange={e => setFormData({...formData, name: e.target.value})} className="px-3 py-2 rounded border border-indigo-200 outline-none focus:ring-2 focus:ring-indigo-500" /></div>
                         <div className="flex flex-col"><label className="text-xs text-gray-500 font-semibold mb-1 uppercase">Email (для входа)</label><input type="email" value={formData.email || ''} onChange={e => setFormData({...formData, email: e.target.value})} className="px-3 py-2 rounded border border-indigo-200 outline-none focus:ring-2 focus:ring-indigo-500" placeholder="user@company.com" /></div>
+                        <div className="flex flex-col"><label className="text-xs text-gray-500 font-semibold mb-1 uppercase">Telegram ID (для бота)</label><input type="text" value={formData.telegramId || ''} onChange={e => setFormData({...formData, telegramId: e.target.value.trim()})} className="px-3 py-2 rounded border border-indigo-200 outline-none focus:ring-2 focus:ring-indigo-500" placeholder="Например: 123456789" /><span className="text-[10px] text-indigo-700/70 mt-0.5">Числовой ID (можно узнать в @userinfobot или через вкладку Telegram)</span></div>
                         <div className="flex flex-col"><label className="text-xs text-gray-500 font-semibold mb-1 uppercase">Отдел</label><select value={formData.department} onChange={e => setFormData({...formData, department: e.target.value})} className="px-3 py-2 rounded border border-indigo-200 outline-none focus:ring-2 focus:ring-indigo-500 bg-white">{departments.map((d: string, i: number) => <option key={`opt-${i}`} value={d}>{d}</option>)}</select></div>
                         <div className="flex flex-col"><label className="text-xs text-gray-500 font-semibold mb-1 uppercase">Должность</label><input type="text" value={formData.position || ''} onChange={e => setFormData({...formData, position: e.target.value})} className="px-3 py-2 rounded border border-indigo-200 outline-none focus:ring-2 focus:ring-indigo-500" placeholder="Разработчик" /></div>
                         <div className="flex flex-col"><label className="text-xs text-gray-500 font-semibold mb-1 uppercase">Роль</label><select value={formData.role} onChange={e => setFormData({...formData, role: e.target.value})} className="px-3 py-2 rounded border border-indigo-200 outline-none focus:ring-2 focus:ring-indigo-500 bg-white"><option value="employee">Сотрудник</option><option value="manager">Руководитель</option><option value="ceo">СЕО</option><option value="admin">Администратор</option></select></div>
@@ -298,7 +299,7 @@ export const UserManagement = () => {
                             return (
                                 <tr key={u._docId || u.id} className="border-b border-gray-100 hover:bg-gray-50">
                                     <td className="p-3"><button onClick={()=>toggleSelectUser(u.id)} className="text-gray-300 hover:text-indigo-500">{selectedIds.includes(u.id)?<CheckSquare className="w-5 h-5 text-indigo-600"/>:<Square className="w-5 h-5 text-gray-300"/>}</button></td>
-                                    <td className="p-3 font-medium text-gray-800">{u.name} <span className="text-xs text-gray-400">({u.role})</span><div className="text-[10px] text-gray-500 font-normal">{u.email || 'Нет email'}</div></td>
+                                    <td className="p-3 font-medium text-gray-800">{u.name} <span className="text-xs text-gray-400">({u.role})</span><div className="text-[10px] text-gray-500 font-normal flex flex-wrap items-center gap-2"><span>{u.email || 'Нет email'}</span>{u.telegramId ? <span className="bg-sky-50 text-sky-700 border border-sky-200 px-1.5 py-0.2 rounded font-medium">TG: {u.telegramId}</span> : <span className="text-gray-400">TG не указан</span>}</div></td>
                                     <td className="p-3 text-gray-500">{u.department}<div className="text-[10px] text-gray-400">{u.position || ''}</div></td>
                                     <td className="p-3 text-center">
                                         <div className="flex items-center justify-center gap-1">

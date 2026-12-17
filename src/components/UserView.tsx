@@ -7,6 +7,7 @@ import { PersonalYearCalendar } from './PersonalYearCalendar';
 import { TeamCalendar } from './TeamCalendar';
 import { FullscreenMonthModal } from './FullscreenMonthModal';
 import { ConfirmModal } from './ConfirmModal';
+import { ViewportModal } from './ViewportModal';
 import { generateVacationDocument } from '../lib/documentGenerator';
 
 export const UserView = ({ onAdd, onUpdate, onDel, calendarProps }: any) => {
@@ -23,17 +24,18 @@ export const UserView = ({ onAdd, onUpdate, onDel, calendarProps }: any) => {
     const [downloadPopup, setDownloadPopup] = useState<{ msg: string; y: number } | null>(null);
     const [cancelModalVac, setCancelModalVac] = useState<any>(null);
     const [cancelReason, setCancelReason] = useState<string>('');
+    const [modalAnchorY, setModalAnchorY] = useState<number | null>(null);
     const [fullscreenMonth, setFullscreenMonth] = useState<{ year: number; month: number } | null>(null);
 
     useEffect(() => {
-        if (errorModal || isSendingDrafts || cancelModalVac) {
+        if (isSendingDrafts) {
             if ('parentIFrame' in window && (window as any).parentIFrame) {
                 (window as any).parentIFrame.scrollToOffset(0, 0);
             } else {
                 window.scrollTo({ top: 0, behavior: 'smooth' });
             }
         }
-    }, [errorModal, isSendingDrafts, cancelModalVac]);
+    }, [isSendingDrafts]);
 
     const calendarYear = calendarProps.currentMonthDate.getFullYear();
     const activeYearStats = calculateUserVacationStatsForYear(user, vacs, holidays, calendarYear);
@@ -355,7 +357,8 @@ export const UserView = ({ onAdd, onUpdate, onDel, calendarProps }: any) => {
                                             </button>
                                             {canCancelApproved && (
                                                 <button
-                                                    onClick={() => {
+                                                    onClick={(e) => {
+                                                        setModalAnchorY(e.clientY);
                                                         setCancelReason('');
                                                         setCancelModalVac(v);
                                                     }}
@@ -425,8 +428,15 @@ export const UserView = ({ onAdd, onUpdate, onDel, calendarProps }: any) => {
                 onCancel={() => setIsSendingDrafts(false)}
             />
 
-            {cancelModalVac && (
-                <div className="fixed inset-0 bg-black/50 z-50 flex items-start justify-center pt-28 p-4 backdrop-blur-sm animate-fadeIn">
+            <ViewportModal
+                isOpen={!!cancelModalVac}
+                onClose={() => {
+                    setCancelModalVac(null);
+                    setCancelReason('');
+                }}
+                anchorY={modalAnchorY}
+            >
+                {cancelModalVac && (
                     <div className="bg-white rounded-xl shadow-xl max-w-md w-full p-6 border border-gray-200">
                         <div className="flex items-center gap-3 mb-3">
                             <div className="w-11 h-11 rounded-full bg-red-100 text-red-600 flex items-center justify-center flex-shrink-0">
@@ -476,11 +486,15 @@ export const UserView = ({ onAdd, onUpdate, onDel, calendarProps }: any) => {
                             </button>
                         </div>
                     </div>
-                </div>
-            )}
+                )}
+            </ViewportModal>
 
-            {errorModal && (
-                <div className="fixed inset-0 bg-black/50 z-50 flex items-start justify-center pt-32 p-4 backdrop-blur-sm animate-fadeIn">
+            <ViewportModal
+                isOpen={!!errorModal}
+                onClose={() => setErrorModal(null)}
+                anchorY={modalAnchorY}
+            >
+                {errorModal && (
                     <div className="bg-white rounded-xl shadow-xl max-w-sm w-full p-6 border border-gray-200 text-center">
                         <div className="w-12 h-12 rounded-full bg-red-100 flex items-center justify-center mx-auto mb-4">
                             <AlertCircle className="w-6 h-6 text-red-600" />
@@ -491,8 +505,8 @@ export const UserView = ({ onAdd, onUpdate, onDel, calendarProps }: any) => {
                             Понятно
                         </button>
                     </div>
-                </div>
-            )}
+                )}
+            </ViewportModal>
             {downloadPopup && (
                 <>
                     <div className="fixed inset-0 bg-black/50 z-40 backdrop-blur-sm animate-fadeIn"></div>

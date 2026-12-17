@@ -10,6 +10,14 @@ import { onAuthStateChanged } from 'firebase/auth';
 import { AppContext } from './context/AppContext';
 import { GLOBAL_HOLIDAYS, CURRENT_YEAR, setGlobalHolidays } from './lib/constants';
 import { parseDateLocalObj, formatShortName } from './lib/utils';
+import {
+  DEFAULT_TELEGRAM_SETTINGS,
+  TelegramSettings,
+  fetchTelegramStatus,
+  processUpcomingTelegramReminders,
+  sendTelegramDecisionNotification,
+  sendTelegramSubmitNotification
+} from './lib/telegram';
 import { Header } from './components/Header';
 import { LoginScreen } from './components/LoginScreen';
 import { UserView } from './components/UserView';
@@ -119,6 +127,7 @@ export default function App() {
     reminderCc: '',
     downloadPopupMessage: '{{name}}, распечатай скачанное заявление, подпиши и отправь скан на почту buh@test.ru'
   });
+  const [telegramSettings, setTelegramSettings] = useState<TelegramSettings>(DEFAULT_TELEGRAM_SETTINGS);
   const [auditLogs, setAuditLogs] = useState<any[]>([]);
   const [isReady, setIsReady] = useState<boolean>(() => Boolean(initialSession?.user));
   const [usersLoaded, setUsersLoaded] = useState<boolean>(false);
@@ -132,6 +141,7 @@ export default function App() {
   const [isCeoAdminView, setIsCeoAdminView] = useState<boolean>(() => Boolean(initialSession?.isCeoAdminView));
 
   const notifiedVacationsRef = useRef<Set<string>>(new Set());
+  const telegramInFlightRef = useRef<Set<string>>(new Set());
 
   // Persist navigation state for active logged-in sessions
   useEffect(() => {
@@ -231,6 +241,15 @@ export default function App() {
       (err) => console.error("Email templates snapshot error:", err)
     );
 
+    const unsubTelegram = onSnapshot(doc(db, 'artifacts', appId, 'public', 'data', 'settings', 'telegram'),
+      (snap) => {
+        if (snap.exists()) {
+          setTelegramSettings({ ...DEFAULT_TELEGRAM_SETTINGS, ...snap.data() });
+        }
+      },
+      (err) => console.error("Telegram settings snapshot error:", err)
+    );
+
     const unsubFirebase = onAuthStateChanged(auth, () => {
       setIsReady(true);
     });
@@ -242,6 +261,7 @@ export default function App() {
       unsubHolidays();
       unsubAuth();
       unsubEmailTpls();
+      unsubTelegram();
       unsubFirebase();
     };
   }, []);
@@ -265,6 +285,19 @@ export default function App() {
     );
     return () => unsubAudit();
   }, [isAdminPanelActive]);
+
+  // Keep parent iframe height synchronized when switching tabs/screens (prevents empty space at bottom)
+  useEffect(() => {
+    const parentIFrame = (window as any).parentIFrame;
+    if (parentIFrame && typeof parentIFrame.size === 'function') {
+      const t1 = window.setTimeout(() => parentIFrame.size(), 50);
+      const t2 = window.setTimeout(() => parentIFrame.size(), 250);
+      return () => {
+        window.clearTimeout(t1);
+        window.clearTimeout(t2);
+      };
+    }
+  }, [currentUser?.id, isCeoAdminView, managerTab, vacations.length, users.length]);
 
   // 7-day vacation reminder (guarded per session so it doesn't spam on snapshots)
   useEffect(() => {
@@ -334,6 +367,43 @@ export default function App() {
     });
   }, [vacations, users, isReady, emailTemplates]);
 
+  // Automatic Telegram upcoming vacation reminders (employee / manager / replacement / HR chat)
+  useEffect(() => {
+    if (!isReady || !usersLoaded || !currentUser || !telegramSettings.enabled) return;
+    if (vacations.length === 0 || users.length === 0) return;
+    if (currentUser.role !== 'admin' && currentUser.role !== 'ceo' && currentUser.role !== 'manager') return;
+
+    let cancelled = false;
+    const runReminders = async () => {
+      const status = await fetchTelegramStatus();
+      if (cancelled || !status.configured || status.botError) return;
+
+      await processUpcomingTelegramReminders({
+        vacations,
+        users,
+        holidays,
+        settings: telegramSettings,
+        inFlightKeys: telegramInFlightRef.current,
+        onMarkSent: async (vac, milestonesToMark) => {
+          if (!vac._docId) return;
+          const nextMap: Record<string, number> = { ...(vac.telegramNotified || {}) };
+          const now = Date.now();
+          milestonesToMark.forEach((m) => {
+            nextMap[String(m)] = now;
+          });
+          await updateDoc(doc(db, 'artifacts', appId, 'public', 'data', 'vacations', vac._docId), {
+            telegramNotified: nextMap
+          });
+        }
+      });
+    };
+
+    runReminders().catch((err) => console.error('Telegram reminder scheduler error:', err));
+    return () => {
+      cancelled = true;
+    };
+  }, [vacations, users, holidays, telegramSettings, isReady, usersLoaded, currentUser]);
+
   // Synchronize currentUser with Firestore users collection without triggering needless renders
   useEffect(() => {
     if (!usersLoaded || users.length === 0) return;
@@ -381,12 +451,31 @@ export default function App() {
     const startStr = parseDateLocalObj(vacation.startDate).toLocaleDateString();
     const endStr = parseDateLocalObj(vacation.endDate).toLocaleDateString();
     logAction('CREATE_VACATION', `Создана заявка на отпуск (${vacation.status}) с ${startStr} по ${endStr}`, docRef.id, null, { ...vacation, id: Date.now(), _docId: docRef.id });
-  }, [logAction]);
+
+    if (vacation.status === 'pending' && telegramSettings.enabled) {
+      const emp = users.find(u => u.id === vacation.userId);
+      sendTelegramSubmitNotification({
+        vacation,
+        employee: emp,
+        users,
+        holidays,
+        settings: telegramSettings
+      }).catch((e) => console.error('Telegram submit notification error:', e));
+    }
+  }, [logAction, telegramSettings, users, holidays]);
 
   const handleUpdateVacation = useCallback(async (vacation: any) => {
     if (!vacation._docId) return;
     const oldVac = vacations.find(v => v._docId === vacation._docId);
-    const { _docId, user: _transientUser, ...cleanVacation } = vacation;
+    const {
+      _docId,
+      user: _transientUser,
+      emp: _transientEmp,
+      replacement: _transientReplacement,
+      analysis: _transientAnalysis,
+      billableDays: _transientBillableDays,
+      ...cleanVacation
+    } = vacation;
     if (currentUser?.role === 'employee' && oldVac?.status === 'approved' && cleanVacation.status === 'cancelled') {
       return;
     }
@@ -402,10 +491,48 @@ export default function App() {
         oldVac,
         { ...cleanVacation, _docId }
       );
+    } else if (cleanVacation.status === 'pending' && oldVac?.status === 'approved') {
+      const empName = formatShortName(users.find(u => u.id === cleanVacation.userId)?.name) || 'Сотрудник';
+      const startStr = parseDateLocalObj(cleanVacation.startDate).toLocaleDateString();
+      const endStr = parseDateLocalObj(cleanVacation.endDate).toLocaleDateString();
+      logAction(
+        'UNAPPROVE_VACATION',
+        `Отменено согласование отпуска (${empName}) с ${startStr} по ${endStr} — возвращено в статус «На согласовании»`,
+        _docId,
+        oldVac,
+        { ...cleanVacation, _docId }
+      );
     } else {
       logAction('UPDATE_VACATION', `Обновлена заявка на отпуск (статус: ${cleanVacation.status})`, _docId, oldVac, { ...cleanVacation, _docId });
     }
-  }, [vacations, users, currentUser?.role, logAction]);
+
+    if (telegramSettings.enabled && oldVac?.status !== cleanVacation.status) {
+      const emp = users.find(u => u.id === cleanVacation.userId);
+      if (cleanVacation.status === 'pending' && oldVac?.status !== 'approved') {
+        sendTelegramSubmitNotification({
+          vacation: cleanVacation,
+          employee: emp,
+          users,
+          holidays,
+          settings: telegramSettings
+        }).catch((e) => console.error('Telegram submit notification error:', e));
+      } else if (
+        cleanVacation.status === 'approved' ||
+        cleanVacation.status === 'rejected' ||
+        cleanVacation.status === 'cancelled'
+      ) {
+        sendTelegramDecisionNotification({
+          status: cleanVacation.status,
+          vacation: cleanVacation,
+          employee: emp,
+          users,
+          holidays,
+          settings: telegramSettings,
+          reason: cleanVacation.cancelReason
+        }).catch((e) => console.error('Telegram decision notification error:', e));
+      }
+    }
+  }, [vacations, users, currentUser?.role, logAction, telegramSettings, holidays]);
 
   const handleDeleteVacation = useCallback(async (id: number) => {
     const vac = vacations.find(v => v.id === id);
@@ -418,6 +545,10 @@ export default function App() {
 
   const updateEmailTemplates = useCallback(async (newTemplates: any) => {
     await setDoc(doc(db, 'artifacts', appId, 'public', 'data', 'settings', 'email_templates'), newTemplates);
+  }, []);
+
+  const updateTelegramSettings = useCallback(async (newSettings: TelegramSettings) => {
+    await setDoc(doc(db, 'artifacts', appId, 'public', 'data', 'settings', 'telegram'), newSettings);
   }, []);
 
   const calendarProps = useMemo(() => ({
@@ -444,7 +575,9 @@ export default function App() {
     auditLogs,
     logAction,
     emailTemplates,
-    updateEmailTemplates
+    updateEmailTemplates,
+    telegramSettings,
+    updateTelegramSettings
   }), [
     currentUser,
     users,
@@ -456,7 +589,9 @@ export default function App() {
     auditLogs,
     logAction,
     emailTemplates,
-    updateEmailTemplates
+    updateEmailTemplates,
+    telegramSettings,
+    updateTelegramSettings
   ]);
 
   // Wait for users if a savedUserId exists without cached user object, so LoginScreen doesn't flash
@@ -464,7 +599,7 @@ export default function App() {
 
   if (!isReady || waitingForSavedSession) {
     return (
-      <div className="min-h-[750px] flex items-center justify-center bg-gray-50">
+      <div className="min-h-[540px] flex items-center justify-center bg-gray-50">
         <div className="animate-spin rounded-full h-12 w-12 border-b-2 border-blue-600"></div>
       </div>
     );
@@ -491,7 +626,7 @@ export default function App() {
 
   return (
     <AppContext.Provider value={appContextValue}>
-      <div className="min-h-[750px] bg-gray-50/50 font-sans text-gray-900 pb-12">
+      <div className="min-h-[540px] bg-gray-50/50 font-sans text-gray-900 pb-8">
         <Header
           onLogout={() => {
             auth.signOut();

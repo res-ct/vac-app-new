@@ -5,6 +5,7 @@ import { db, appId } from '../firebase';
 import { useAppContext } from '../context/AppContext';
 import { CURRENT_YEAR } from '../lib/constants';
 import { calculateSuggestedCarryOver, calculateUserVacationStatsForYear, calculateAccruedQuotaForYear } from '../lib/utils';
+import { ViewportModal } from './ViewportModal';
 
 interface CarryOverModalProps {
     isOpen: boolean;
@@ -124,7 +125,7 @@ export const CarryOverModal: React.FC<CarryOverModalProps> = ({
     };
 
     return (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/50 backdrop-blur-sm animate-fadeIn">
+        <ViewportModal isOpen={isOpen} onClose={onClose}>
             <div className="bg-white rounded-2xl shadow-2xl max-w-lg w-full border border-gray-200 overflow-hidden flex flex-col max-h-[92vh]">
                 {/* Header */}
                 <div className="px-6 py-4 bg-gradient-to-r from-blue-600 to-indigo-700 text-white flex justify-between items-center">
@@ -371,6 +372,6 @@ export const CarryOverModal: React.FC<CarryOverModalProps> = ({
                     )}
                 </div>
             </div>
-        </div>
+        </ViewportModal>
     );
 };

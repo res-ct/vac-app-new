@@ -16,7 +16,8 @@ import {
   FileSpreadsheet,
   ChevronsUpDown,
   ChevronDown,
-  AlertTriangle
+  AlertTriangle,
+  RotateCcw
 } from 'lucide-react';
 import { useAppContext } from '../context/AppContext';
 import {
@@ -29,6 +30,7 @@ import {
 } from '../lib/utils';
 import { FULL_MONTHS, WEEKDAYS, CURRENT_YEAR } from '../lib/constants';
 import { exportVacationsTableToExcel } from '../lib/excelExport';
+import { ViewportModal } from './ViewportModal';
 
 interface FullscreenMonthModalProps {
   isOpen: boolean;
@@ -81,6 +83,8 @@ export const FullscreenMonthModal: React.FC<FullscreenMonthModalProps> = ({
   const [cancelConfirm, setCancelConfirm] = useState<{ vac: any; user: any } | null>(null);
   const [cancelReason, setCancelReason] = useState<string>('');
   const [rejectConfirm, setRejectConfirm] = useState<{ vac: any; user: any } | null>(null);
+  const [unapproveConfirm, setUnapproveConfirm] = useState<{ vac: any; user: any } | null>(null);
+  const [modalAnchorY, setModalAnchorY] = useState<number | null>(null);
 
   useEffect(() => {
     if (currentUser?.role === 'admin' || currentUser?.role === 'ceo') {
@@ -344,6 +348,28 @@ export const FullscreenMonthModal: React.FC<FullscreenMonthModalProps> = ({
     );
     setCancelConfirm(null);
     setCancelReason('');
+  };
+
+  const handleConfirmUnapprove = async () => {
+    if (!unapproveConfirm || !onUpdateVacation) return;
+    const { vac } = unapproveConfirm;
+    await onUpdateVacation({
+      ...vac,
+      status: 'pending',
+      cancelReason: null,
+      cancelledAt: null,
+      cancelledBy: null
+    });
+    window.dispatchEvent(
+      new CustomEvent('app-toast', {
+        detail: {
+          title: 'Согласование отменено',
+          message: `Заявка сотрудника ${formatShortName(unapproveConfirm.user?.name) || ''} возвращена в статус «На согласовании».`,
+          type: 'self'
+        }
+      })
+    );
+    setUnapproveConfirm(null);
   };
 
   const selectedVacation = useMemo(() => {
@@ -989,9 +1015,10 @@ export const FullscreenMonthModal: React.FC<FullscreenMonthModalProps> = ({
                               </button>
                               <button
                                 type="button"
-                                onClick={() =>
-                                  setRejectConfirm({ vac: selectedVacation, user: selectedVacation.emp })
-                                }
+                                onClick={(e) => {
+                                  setModalAnchorY(e.clientY);
+                                  setRejectConfirm({ vac: selectedVacation, user: selectedVacation.emp });
+                                }}
                                 className="flex-1 flex items-center justify-center gap-1.5 py-2 px-3 rounded-lg bg-red-100 hover:bg-red-200 text-red-700 text-xs font-semibold transition-colors"
                               >
                                 <X className="w-4 h-4" /> Отклонить
@@ -1000,16 +1027,29 @@ export const FullscreenMonthModal: React.FC<FullscreenMonthModalProps> = ({
                           )}
 
                         {selectedVacation.status === 'approved' && (
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setCancelReason('');
-                              setCancelConfirm({ vac: selectedVacation, user: selectedVacation.emp });
-                            }}
-                            className="w-full flex items-center justify-center gap-1.5 py-2 px-3 rounded-lg bg-red-50 hover:bg-red-100 text-red-700 border border-red-200 text-xs font-semibold transition-colors"
-                          >
-                            <Ban className="w-4 h-4" /> Отменить согласованный отпуск
-                          </button>
+                          <div className="space-y-2">
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                setModalAnchorY(e.clientY);
+                                setUnapproveConfirm({ vac: selectedVacation, user: selectedVacation.emp });
+                              }}
+                              className="w-full flex items-center justify-center gap-1.5 py-2 px-3 rounded-lg bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-200 text-xs font-semibold transition-colors"
+                            >
+                              <RotateCcw className="w-4 h-4" /> Отменить согласование
+                            </button>
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                setModalAnchorY(e.clientY);
+                                setCancelReason('');
+                                setCancelConfirm({ vac: selectedVacation, user: selectedVacation.emp });
+                              }}
+                              className="w-full flex items-center justify-center gap-1.5 py-2 px-3 rounded-lg bg-red-50 hover:bg-red-100 text-red-700 border border-red-200 text-xs font-semibold transition-colors"
+                            >
+                              <Ban className="w-4 h-4" /> Отменить согласованный отпуск
+                            </button>
+                          </div>
                         )}
                       </div>
                     )}
@@ -1052,8 +1092,16 @@ export const FullscreenMonthModal: React.FC<FullscreenMonthModalProps> = ({
       </div>
 
       {/* Cancel Approved Vacation Confirmation Modal */}
-      {cancelConfirm && (
-        <div className="fixed inset-0 bg-black/50 z-[60] flex items-center justify-center p-4 backdrop-blur-sm">
+      <ViewportModal
+        isOpen={!!cancelConfirm}
+        onClose={() => {
+          setCancelConfirm(null);
+          setCancelReason('');
+        }}
+        anchorY={modalAnchorY}
+        zIndexClass="z-[70]"
+      >
+        {cancelConfirm && (
           <div className="bg-white rounded-xl shadow-xl max-w-md w-full p-6 border border-gray-200">
             <div className="flex items-center gap-3 mb-3">
               <div className="w-10 h-10 rounded-full bg-red-100 text-red-600 flex items-center justify-center">
@@ -1102,12 +1150,17 @@ export const FullscreenMonthModal: React.FC<FullscreenMonthModalProps> = ({
               </button>
             </div>
           </div>
-        </div>
-      )}
+        )}
+      </ViewportModal>
 
       {/* Reject Pending Vacation Confirmation Modal */}
-      {rejectConfirm && (
-        <div className="fixed inset-0 bg-black/50 z-[60] flex items-center justify-center p-4 backdrop-blur-sm">
+      <ViewportModal
+        isOpen={!!rejectConfirm}
+        onClose={() => setRejectConfirm(null)}
+        anchorY={modalAnchorY}
+        zIndexClass="z-[70]"
+      >
+        {rejectConfirm && (
           <div className="bg-white rounded-xl shadow-xl max-w-sm w-full p-6 border border-gray-200 text-center">
             <div className="w-12 h-12 rounded-full bg-red-100 text-red-600 flex items-center justify-center mx-auto mb-3">
               <AlertTriangle className="w-6 h-6" />
@@ -1133,8 +1186,52 @@ export const FullscreenMonthModal: React.FC<FullscreenMonthModalProps> = ({
               </button>
             </div>
           </div>
-        </div>
-      )}
+        )}
+      </ViewportModal>
+
+      {/* Revoke Approval Modal */}
+      <ViewportModal
+        isOpen={!!unapproveConfirm}
+        onClose={() => setUnapproveConfirm(null)}
+        anchorY={modalAnchorY}
+        zIndexClass="z-[70]"
+      >
+        {unapproveConfirm && (
+          <div className="bg-white rounded-xl shadow-xl max-w-md w-full p-6 border border-gray-200">
+            <div className="flex items-center gap-3 mb-3">
+              <div className="w-10 h-10 rounded-full bg-amber-100 text-amber-700 flex items-center justify-center">
+                <RotateCcw className="w-5 h-5" />
+              </div>
+              <div>
+                <h4 className="font-bold text-gray-900">Отменить согласование?</h4>
+                <p className="text-xs text-gray-500">{formatShortName(unapproveConfirm.user?.name)}</p>
+              </div>
+            </div>
+            <p className="text-sm text-gray-600 mb-5">
+              Согласование отпуска с{' '}
+              <b>{parseDateLocalObj(unapproveConfirm.vac.startDate).toLocaleDateString('ru-RU')}</b> по{' '}
+              <b>{parseDateLocalObj(unapproveConfirm.vac.endDate).toLocaleDateString('ru-RU')}</b> (
+              {unapproveConfirm.vac.billableDays} дн.) будет снято, а заявка перейдёт в статус <b>«На согласовании»</b>.
+            </p>
+            <div className="flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setUnapproveConfirm(null)}
+                className="px-4 py-2 rounded-lg text-sm font-medium bg-gray-100 hover:bg-gray-200 text-gray-700"
+              >
+                Назад
+              </button>
+              <button
+                type="button"
+                onClick={handleConfirmUnapprove}
+                className="px-4 py-2 rounded-lg text-sm font-medium bg-amber-600 hover:bg-amber-700 text-white"
+              >
+                Перевести на согласование
+              </button>
+            </div>
+          </div>
+        )}
+      </ViewportModal>
     </div>
   );
 };

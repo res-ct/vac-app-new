@@ -14,7 +14,10 @@ import {
   FileText,
   Info,
   Sparkles,
-  Filter
+  Filter,
+  RotateCcw,
+  ChevronLeft,
+  ChevronRight
 } from 'lucide-react';
 import emailjs from '@emailjs/browser';
 import { useAppContext } from '../context/AppContext';
@@ -27,8 +30,9 @@ import {
   countBillableDays,
   formatShortName
 } from '../lib/utils';
-import { FULL_MONTHS, MONTHS_SHORT } from '../lib/constants';
+import { FULL_MONTHS, MONTHS_SHORT, CURRENT_YEAR } from '../lib/constants';
 import { analyzeVacationRequest, VacationRiskFlag } from '../lib/riskAnalyzer';
+import { ViewportModal } from './ViewportModal';
 
 interface VacationRequestsTabProps {
   onUpdateVacation: (vacation: any) => Promise<void> | void;
@@ -40,18 +44,22 @@ export const VacationRequestsTab: React.FC<VacationRequestsTabProps> = ({ onUpda
   const { currentUser, users, departments, vacations, holidays, logAction, emailTemplates } = useAppContext();
 
   const [statusTab, setStatusTab] = useState<StatusTab>('pending');
+  const [approvedYear, setApprovedYear] = useState<number | 'all'>(CURRENT_YEAR);
   const [ceoScope, setCeoScope] = useState<'direct' | 'all'>('all');
   const [selectedDept, setSelectedDept] = useState<string>('all');
   const [searchQuery, setSearchQuery] = useState<string>('');
   const [onlyWithRisks, setOnlyWithRisks] = useState<boolean>(false);
   const [selectedId, setSelectedId] = useState<string | number | null>(null);
   const [calendarScope, setCalendarScope] = useState<'dept' | 'all'>('dept');
+  const [showAllQueue, setShowAllQueue] = useState<boolean>(false);
 
   // Interactive modals
   const [approveConfirm, setApproveConfirm] = useState<{ vac: any; analysis: any } | null>(null);
   const [rejectModal, setRejectModal] = useState<any>(null);
   const [cancelModal, setCancelModal] = useState<any>(null);
+  const [unapproveModal, setUnapproveModal] = useState<any>(null);
   const [cancelReason, setCancelReason] = useState<string>('');
+  const [modalAnchorY, setModalAnchorY] = useState<number | null>(null);
 
   // Determine which requests this approver manages
   const scopedVacations = useMemo(() => {
@@ -95,23 +103,57 @@ export const VacationRequestsTab: React.FC<VacationRequestsTabProps> = ({ onUpda
       });
   }, [vacations, users, currentUser, ceoScope, holidays]);
 
+  const { availableApprovedYears, approvedCountsByYear } = useMemo(() => {
+    const yearSet = new Set<number>([CURRENT_YEAR]);
+    const counts: Record<number, number> = {};
+    scopedVacations.forEach((v: any) => {
+      if (v.status !== 'approved') return;
+      const sY = parseDateLocalObj(v.startDate).getFullYear();
+      const eY = parseDateLocalObj(v.endDate).getFullYear();
+      yearSet.add(sY);
+      yearSet.add(eY);
+      counts[sY] = (counts[sY] || 0) + 1;
+      if (eY !== sY) {
+        counts[eY] = (counts[eY] || 0) + 1;
+      }
+    });
+    const years = Array.from(yearSet).sort((a, b) => a - b);
+    return { availableApprovedYears: years, approvedCountsByYear: counts };
+  }, [scopedVacations]);
+
   const statusCounts = useMemo(() => {
     let pending = 0;
-    let approved = 0;
+    let approvedTotal = 0;
+    let approvedForYear = 0;
     let closed = 0;
     scopedVacations.forEach((v: any) => {
       if (v.status === 'pending') pending++;
-      else if (v.status === 'approved') approved++;
-      else if (v.status === 'rejected' || v.status === 'cancelled') closed++;
+      else if (v.status === 'approved') {
+        approvedTotal++;
+        if (approvedYear === 'all') {
+          approvedForYear++;
+        } else {
+          const sY = parseDateLocalObj(v.startDate).getFullYear();
+          const eY = parseDateLocalObj(v.endDate).getFullYear();
+          if (sY === approvedYear || eY === approvedYear) approvedForYear++;
+        }
+      } else if (v.status === 'rejected' || v.status === 'cancelled') closed++;
     });
-    return { pending, approved, closed, all: scopedVacations.length };
-  }, [scopedVacations]);
+    return { pending, approved: approvedForYear, approvedTotal, closed, all: scopedVacations.length };
+  }, [scopedVacations, approvedYear]);
 
   const filteredRequests = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
     return scopedVacations.filter((item: any) => {
       if (statusTab === 'pending' && item.status !== 'pending') return false;
-      if (statusTab === 'approved' && item.status !== 'approved') return false;
+      if (statusTab === 'approved') {
+        if (item.status !== 'approved') return false;
+        if (approvedYear !== 'all') {
+          const sY = parseDateLocalObj(item.startDate).getFullYear();
+          const eY = parseDateLocalObj(item.endDate).getFullYear();
+          if (sY !== approvedYear && eY !== approvedYear) return false;
+        }
+      }
       if (statusTab === 'closed' && item.status !== 'rejected' && item.status !== 'cancelled') return false;
 
       if (selectedDept !== 'all' && item.emp?.department !== selectedDept) return false;
@@ -121,12 +163,37 @@ export const VacationRequestsTab: React.FC<VacationRequestsTabProps> = ({ onUpda
         const d = (item.emp?.department || '').toLowerCase();
         if (!n.includes(q) && !p.includes(q) && !d.includes(q)) return false;
       }
-      if (onlyWithRisks && item.analysis.risks.length === 0 && item.analysis.directOverlaps.length === 0) {
+      if (onlyWithRisks && item.analysis.risks.length === 0) {
         return false;
       }
       return true;
     });
-  }, [scopedVacations, statusTab, selectedDept, searchQuery, onlyWithRisks]);
+  }, [scopedVacations, statusTab, approvedYear, selectedDept, searchQuery, onlyWithRisks]);
+
+  useEffect(() => {
+    setShowAllQueue(false);
+  }, [statusTab, approvedYear, selectedDept, searchQuery, onlyWithRisks]);
+
+  const QUEUE_INITIAL_LIMIT = 15;
+  const displayedQueue = useMemo(() => {
+    if (showAllQueue || filteredRequests.length <= QUEUE_INITIAL_LIMIT) {
+      return filteredRequests;
+    }
+    const sliced = filteredRequests.slice(0, QUEUE_INITIAL_LIMIT);
+    if (selectedId !== null && !sliced.some((r: any) => (r._docId || r.id) === selectedId)) {
+      const selected = filteredRequests.find((r: any) => (r._docId || r.id) === selectedId);
+      if (selected) return [...sliced, selected];
+    }
+    return sliced;
+  }, [filteredRequests, showAllQueue, selectedId]);
+
+  useEffect(() => {
+    const parentIFrame = (window as any).parentIFrame;
+    if (parentIFrame && typeof parentIFrame.size === 'function') {
+      const timer = window.setTimeout(() => parentIFrame.size(), 60);
+      return () => window.clearTimeout(timer);
+    }
+  }, [statusTab, approvedYear, selectedId, showAllQueue, filteredRequests.length]);
 
   // Auto-select first matching request when filter changes or initial mount
   useEffect(() => {
@@ -145,9 +212,10 @@ export const VacationRequestsTab: React.FC<VacationRequestsTabProps> = ({ onUpda
     return filteredRequests.find((r: any) => (r._docId || r.id) === selectedId) || null;
   }, [filteredRequests, selectedId]);
 
-  const handleApproveClick = (item: any) => {
+  const handleApproveClick = (item: any, anchorY?: number) => {
     const hasWarnings = item.analysis.risks.some((r: VacationRiskFlag) => r.severity === 'high' || r.severity === 'medium');
     if (hasWarnings) {
+      setModalAnchorY(typeof anchorY === 'number' ? anchorY : null);
       setApproveConfirm({ vac: item, analysis: item.analysis });
     } else {
       executeApprove(item);
@@ -248,6 +316,28 @@ export const VacationRequestsTab: React.FC<VacationRequestsTabProps> = ({ onUpda
     );
     setCancelModal(null);
     setCancelReason('');
+  };
+
+  const executeUnapprove = async () => {
+    if (!unapproveModal) return;
+    const { emp, analysis: _a, ...cleanVac } = unapproveModal;
+    await onUpdateVacation({
+      ...cleanVac,
+      status: 'pending',
+      cancelReason: null,
+      cancelledAt: null,
+      cancelledBy: null
+    });
+    window.dispatchEvent(
+      new CustomEvent('app-toast', {
+        detail: {
+          title: 'Согласование отменено',
+          message: `Заявка сотрудника ${formatShortName(emp?.name) || ''} возвращена в статус «На согласовании».`,
+          type: 'self'
+        }
+      })
+    );
+    setUnapproveModal(null);
   };
 
   // Interactive month timeline dates for selectedItem
@@ -439,10 +529,73 @@ export const VacationRequestsTab: React.FC<VacationRequestsTabProps> = ({ onUpda
         </div>
       </div>
 
-      {/* Main Master-Detail Split */}
-      <div className="grid grid-cols-1 lg:grid-cols-12 min-h-[620px]">
+      {/* Year Switcher for Approved Requests */}
+      {statusTab === 'approved' && (
+        <div className="px-5 py-2.5 border-b border-slate-200 bg-slate-50/70 flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-2 flex-wrap">
+            <span className="text-xs font-semibold text-slate-600">Год согласованных отпусков:</span>
+            <div className="flex items-center gap-1 p-0.5 bg-white border border-slate-200 rounded-lg">
+              <button
+                type="button"
+                onClick={() => {
+                  const base = approvedYear === 'all' ? CURRENT_YEAR : approvedYear;
+                  setApprovedYear(base - 1);
+                }}
+                className="p-1 text-slate-500 hover:text-slate-900 hover:bg-slate-100 rounded transition-colors"
+                title="Предыдущий год"
+              >
+                <ChevronLeft className="w-3.5 h-3.5" />
+              </button>
+              {availableApprovedYears.map((yr) => (
+                <button
+                  key={`app-yr-${yr}`}
+                  type="button"
+                  onClick={() => setApprovedYear(yr)}
+                  className={`px-2.5 py-1 text-xs font-semibold rounded-md transition-colors tabular-nums whitespace-nowrap ${
+                    approvedYear === yr
+                      ? 'bg-blue-600 text-white'
+                      : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
+                  }`}
+                >
+                  {yr} ({approvedCountsByYear[yr] || 0})
+                </button>
+              ))}
+              <button
+                type="button"
+                onClick={() => setApprovedYear('all')}
+                className={`px-2.5 py-1 text-xs font-semibold rounded-md transition-colors tabular-nums whitespace-nowrap ${
+                  approvedYear === 'all'
+                    ? 'bg-slate-900 text-white'
+                    : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
+                }`}
+              >
+                Все годы ({statusCounts.approvedTotal})
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  const base = approvedYear === 'all' ? CURRENT_YEAR : approvedYear;
+                  setApprovedYear(base + 1);
+                }}
+                className="p-1 text-slate-500 hover:text-slate-900 hover:bg-slate-100 rounded transition-colors"
+                title="Следующий год"
+              >
+                <ChevronRight className="w-3.5 h-3.5" />
+              </button>
+            </div>
+          </div>
+          {approvedYear !== 'all' && (
+            <span className="text-[11px] text-slate-500 tabular-nums">
+              Показаны согласованные отпуска за {approvedYear} г.
+            </span>
+          )}
+        </div>
+      )}
+
+      {/* Main Master-Detail Split (single natural page scroll, no nested vertical scrollbars) */}
+      <div className="grid grid-cols-1 lg:grid-cols-12 items-start">
         {/* Left Queue */}
-        <div className="lg:col-span-4 border-b lg:border-b-0 lg:border-r border-slate-200 bg-slate-50/40 overflow-y-auto max-h-[760px] divide-y divide-slate-200">
+        <div className="lg:col-span-4 border-b lg:border-b-0 lg:border-r border-slate-200 bg-slate-50/40 divide-y divide-slate-200">
           {filteredRequests.length === 0 ? (
             <div className="p-10 text-center text-slate-500">
               <CheckCircle2 className="w-8 h-8 text-emerald-500 mx-auto mb-2 opacity-80" />
@@ -450,11 +603,13 @@ export const VacationRequestsTab: React.FC<VacationRequestsTabProps> = ({ onUpda
               <p className="text-xs text-slate-400 mt-1">
                 {statusTab === 'pending'
                   ? 'Все текущие заявки уже обработаны.'
-                  : 'Попробуйте изменить фильтры или строку поиска.'}
+                  : statusTab === 'approved' && approvedYear !== 'all'
+                    ? `За ${approvedYear} год согласованных отпусков не найдено.`
+                    : 'Попробуйте изменить фильтры или строку поиска.'}
               </p>
             </div>
           ) : (
-            filteredRequests.map((item: any) => {
+            displayedQueue.map((item: any) => {
               const itemId = item._docId || item.id;
               const isSelected = itemId === selectedId;
               const { emp, analysis } = item;
@@ -530,10 +685,21 @@ export const VacationRequestsTab: React.FC<VacationRequestsTabProps> = ({ onUpda
               );
             })
           )}
+          {!showAllQueue && filteredRequests.length > displayedQueue.length && (
+            <div className="p-3 bg-white text-center">
+              <button
+                type="button"
+                onClick={() => setShowAllQueue(true)}
+                className="w-full py-2 px-3 rounded-lg border border-slate-200 bg-slate-50 hover:bg-slate-100 text-xs font-semibold text-slate-700 transition-colors"
+              >
+                Показать ещё ({filteredRequests.length - displayedQueue.length})
+              </button>
+            </div>
+          )}
         </div>
 
         {/* Right Interactive Workbench */}
-        <div className="lg:col-span-8 bg-white overflow-y-auto max-h-[760px]">
+        <div className="lg:col-span-8 bg-white">
           {!selectedItem ? (
             <div className="h-full min-h-[400px] flex flex-col items-center justify-center p-10 text-center text-slate-400">
               <Calendar className="w-10 h-10 mb-3 opacity-40" />
@@ -593,7 +759,7 @@ export const VacationRequestsTab: React.FC<VacationRequestsTabProps> = ({ onUpda
                           <>
                             <button
                               type="button"
-                              onClick={() => handleApproveClick(selectedItem)}
+                              onClick={(e) => handleApproveClick(selectedItem, e.clientY)}
                               className="flex items-center gap-1.5 px-4 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold transition-colors whitespace-nowrap shrink-0"
                             >
                               <Check className="w-4 h-4" />
@@ -601,7 +767,10 @@ export const VacationRequestsTab: React.FC<VacationRequestsTabProps> = ({ onUpda
                             </button>
                             <button
                               type="button"
-                              onClick={() => setRejectModal(selectedItem)}
+                              onClick={(e) => {
+                                setModalAnchorY(e.clientY);
+                                setRejectModal(selectedItem);
+                              }}
                               className="flex items-center gap-1.5 px-4 py-2 rounded-lg bg-red-50 hover:bg-red-100 text-red-700 border border-red-200 text-xs font-semibold transition-colors whitespace-nowrap shrink-0"
                             >
                               <X className="w-4 h-4" />
@@ -610,17 +779,32 @@ export const VacationRequestsTab: React.FC<VacationRequestsTabProps> = ({ onUpda
                           </>
                         )}
                         {selectedItem.status === 'approved' && currentUser.role !== 'employee' && (
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setCancelReason('');
-                              setCancelModal(selectedItem);
-                            }}
-                            className="flex items-center gap-1.5 px-4 py-2 rounded-lg bg-red-50 hover:bg-red-100 text-red-700 border border-red-200 text-xs font-semibold transition-colors whitespace-nowrap shrink-0"
-                          >
-                            <Ban className="w-4 h-4" />
-                            Отменить отпуск
-                          </button>
+                          <>
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                setModalAnchorY(e.clientY);
+                                setUnapproveModal(selectedItem);
+                              }}
+                              className="flex items-center gap-1.5 px-4 py-2 rounded-lg bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-200 text-xs font-semibold transition-colors whitespace-nowrap shrink-0"
+                              title="Вернуть заявку в статус «На согласовании» без удаления"
+                            >
+                              <RotateCcw className="w-4 h-4" />
+                              Отменить согласование
+                            </button>
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                setModalAnchorY(e.clientY);
+                                setCancelReason('');
+                                setCancelModal(selectedItem);
+                              }}
+                              className="flex items-center gap-1.5 px-4 py-2 rounded-lg bg-red-50 hover:bg-red-100 text-red-700 border border-red-200 text-xs font-semibold transition-colors whitespace-nowrap shrink-0"
+                            >
+                              <Ban className="w-4 h-4" />
+                              Отменить отпуск
+                            </button>
+                          </>
                         )}
                       </div>
                     </div>
@@ -970,7 +1154,7 @@ export const VacationRequestsTab: React.FC<VacationRequestsTabProps> = ({ onUpda
                           Других отпусков в этом месяце без пересечения дат нет.
                         </p>
                       ) : (
-                        <div className="divide-y divide-slate-100 border border-slate-200 rounded-lg max-h-56 overflow-y-auto">
+                        <div className="divide-y divide-slate-100 border border-slate-200 rounded-lg">
                           {analysis.sameMonthVacations.map((sm: any) => (
                             <div key={`sm-${sm.vacation._docId || sm.vacation.id}`} className="px-3 py-2.5 text-xs flex items-center justify-between gap-2">
                               <div className="min-w-0">
@@ -1035,8 +1219,12 @@ export const VacationRequestsTab: React.FC<VacationRequestsTabProps> = ({ onUpda
       </div>
 
       {/* Approve With Risk Warning Confirmation Modal */}
-      {approveConfirm && (
-        <div className="fixed inset-0 bg-black/50 z-50 flex items-center justify-center p-4 backdrop-blur-sm">
+      <ViewportModal
+        isOpen={!!approveConfirm}
+        onClose={() => setApproveConfirm(null)}
+        anchorY={modalAnchorY}
+      >
+        {approveConfirm && (
           <div className="bg-white rounded-xl shadow-xl max-w-md w-full p-6 border border-slate-200">
             <div className="flex items-center gap-3 mb-3">
               <div className="w-10 h-10 rounded-full bg-amber-100 text-amber-700 flex items-center justify-center shrink-0">
@@ -1076,12 +1264,16 @@ export const VacationRequestsTab: React.FC<VacationRequestsTabProps> = ({ onUpda
               </button>
             </div>
           </div>
-        </div>
-      )}
+        )}
+      </ViewportModal>
 
       {/* Reject Confirmation Modal */}
-      {rejectModal && (
-        <div className="fixed inset-0 bg-black/50 z-50 flex items-center justify-center p-4 backdrop-blur-sm">
+      <ViewportModal
+        isOpen={!!rejectModal}
+        onClose={() => setRejectModal(null)}
+        anchorY={modalAnchorY}
+      >
+        {rejectModal && (
           <div className="bg-white rounded-xl shadow-xl max-w-sm w-full p-6 border border-slate-200 text-center">
             <div className="w-11 h-11 rounded-full bg-red-100 text-red-600 flex items-center justify-center mx-auto mb-3">
               <X className="w-5 h-5" />
@@ -1109,12 +1301,19 @@ export const VacationRequestsTab: React.FC<VacationRequestsTabProps> = ({ onUpda
               </button>
             </div>
           </div>
-        </div>
-      )}
+        )}
+      </ViewportModal>
 
       {/* Cancel Approved Vacation Modal */}
-      {cancelModal && (
-        <div className="fixed inset-0 bg-black/50 z-50 flex items-center justify-center p-4 backdrop-blur-sm">
+      <ViewportModal
+        isOpen={!!cancelModal}
+        onClose={() => {
+          setCancelModal(null);
+          setCancelReason('');
+        }}
+        anchorY={modalAnchorY}
+      >
+        {cancelModal && (
           <div className="bg-white rounded-xl shadow-xl max-w-md w-full p-6 border border-slate-200">
             <div className="flex items-center gap-3 mb-3">
               <div className="w-10 h-10 rounded-full bg-red-100 text-red-600 flex items-center justify-center shrink-0">
@@ -1162,8 +1361,51 @@ export const VacationRequestsTab: React.FC<VacationRequestsTabProps> = ({ onUpda
               </button>
             </div>
           </div>
-        </div>
-      )}
+        )}
+      </ViewportModal>
+      {/* Revoke Approval Modal (keep request, return to pending) */}
+      <ViewportModal
+        isOpen={!!unapproveModal}
+        onClose={() => setUnapproveModal(null)}
+        anchorY={modalAnchorY}
+      >
+        {unapproveModal && (
+          <div className="bg-white rounded-xl shadow-xl max-w-md w-full p-6 border border-slate-200">
+            <div className="flex items-center gap-3 mb-3">
+              <div className="w-10 h-10 rounded-full bg-amber-100 text-amber-700 flex items-center justify-center shrink-0">
+                <RotateCcw className="w-5 h-5" />
+              </div>
+              <div>
+                <h4 className="font-bold text-slate-900">Отменить согласование?</h4>
+                <p className="text-xs text-slate-500">{formatShortName(unapproveModal.emp?.name)}</p>
+              </div>
+            </div>
+            <p className="text-xs text-slate-600 mb-5 leading-relaxed">
+              Согласование отпуска с{' '}
+              <b>{parseDateLocalObj(unapproveModal.startDate).toLocaleDateString('ru-RU')}</b> по{' '}
+              <b>{parseDateLocalObj(unapproveModal.endDate).toLocaleDateString('ru-RU')}</b> (
+              {countBillableDays(unapproveModal.startDate, unapproveModal.endDate, holidays)} дн.) будет снято.
+              Заявка не удалится и перейдёт в статус <b>«На согласовании»</b>.
+            </p>
+            <div className="flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setUnapproveModal(null)}
+                className="px-4 py-2 rounded-lg text-xs font-semibold bg-slate-100 hover:bg-slate-200 text-slate-700"
+              >
+                Назад
+              </button>
+              <button
+                type="button"
+                onClick={executeUnapprove}
+                className="px-4 py-2 rounded-lg text-xs font-semibold bg-amber-600 hover:bg-amber-700 text-white"
+              >
+                Перевести на согласование
+              </button>
+            </div>
+          </div>
+        )}
+      </ViewportModal>
     </div>
   );
 };
