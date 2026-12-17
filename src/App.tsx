@@ -128,6 +128,7 @@ export default function App() {
     downloadPopupMessage: '{{name}}, распечатай скачанное заявление, подпиши и отправь скан на почту buh@test.ru'
   });
   const [telegramSettings, setTelegramSettings] = useState<TelegramSettings>(DEFAULT_TELEGRAM_SETTINGS);
+  const [serverSessionToken, setServerSessionToken] = useState<string | null>(null);
   const [auditLogs, setAuditLogs] = useState<any[]>([]);
   const [isReady, setIsReady] = useState<boolean>(() => Boolean(initialSession?.user));
   const [usersLoaded, setUsersLoaded] = useState<boolean>(false);
@@ -577,7 +578,9 @@ export default function App() {
     emailTemplates,
     updateEmailTemplates,
     telegramSettings,
-    updateTelegramSettings
+    updateTelegramSettings,
+    serverSessionToken,
+    setServerSessionToken
   }), [
     currentUser,
     users,
@@ -591,7 +594,8 @@ export default function App() {
     emailTemplates,
     updateEmailTemplates,
     telegramSettings,
-    updateTelegramSettings
+    updateTelegramSettings,
+    serverSessionToken
   ]);
 
   // Wait for users if a savedUserId exists without cached user object, so LoginScreen doesn't flash
@@ -609,13 +613,14 @@ export default function App() {
     return (
       <AppContext.Provider value={loginContextValue}>
         <LoginScreen
-          onLogin={(user: any) => {
+          onLogin={(user: any, serverToken?: string | null) => {
             writeSession({
               userId: user.id.toString(),
               user,
               isCeoAdminView: false,
               managerTab: 'calendar',
             });
+            setServerSessionToken(serverToken || null);
             setManagerTab('calendar');
             setCurrentUser(user);
           }}
@@ -631,6 +636,7 @@ export default function App() {
           onLogout={() => {
             auth.signOut();
             clearSession();
+            setServerSessionToken(null);
             setIsCeoAdminView(false);
             setManagerTab('calendar');
             setCurrentUser(null);

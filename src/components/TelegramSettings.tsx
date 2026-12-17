@@ -9,10 +9,14 @@ import {
   Bell,
   Play,
   Info,
-  Link2
+  Link2,
+  KeyRound,
+  Eye,
+  EyeOff,
+  RotateCcw
 } from 'lucide-react';
 import { doc, updateDoc } from 'firebase/firestore';
-import { db, appId } from '../firebase';
+import { db, auth, appId } from '../firebase';
 import { useAppContext } from '../context/AppContext';
 import {
   DEFAULT_TELEGRAM_SETTINGS,
@@ -24,7 +28,9 @@ import {
   fetchTelegramUpdates,
   isValidTelegramId,
   processUpcomingTelegramReminders,
-  sendTelegramMessage
+  resetTelegramBotToken,
+  sendTelegramMessage,
+  updateTelegramBotToken
 } from '../lib/telegram';
 import { formatShortName, parseDateLocalObj } from '../lib/utils';
 
@@ -38,12 +44,15 @@ const REMINDER_DAY_OPTIONS = [
 
 export const TelegramSettings = () => {
   const {
+    currentUser,
     telegramSettings,
     updateTelegramSettings,
     users,
     vacations,
     holidays,
-    logAction
+    logAction,
+    serverSessionToken,
+    setServerSessionToken
   } = useAppContext();
 
   const [settings, setSettings] = useState<TelegramSettingsType>({
@@ -61,6 +70,14 @@ export const TelegramSettings = () => {
   const [recentChats, setRecentChats] = useState<TelegramChatCandidate[]>([]);
   const [bindSelections, setBindSelections] = useState<Record<string, string>>({});
 
+  // Bot token editor state
+  const [showTokenEditor, setShowTokenEditor] = useState(false);
+  const [newBotToken, setNewBotToken] = useState('');
+  const [showTokenChars, setShowTokenChars] = useState(false);
+  const [adminConfirmPassword, setAdminConfirmPassword] = useState('');
+  const [needsPasswordConfirm, setNeedsPasswordConfirm] = useState(false);
+  const [isUpdatingToken, setIsUpdatingToken] = useState(false);
+
   useEffect(() => {
     if (telegramSettings) {
       setSettings({ ...DEFAULT_TELEGRAM_SETTINGS, ...telegramSettings });
@@ -71,12 +88,162 @@ export const TelegramSettings = () => {
     setLoadingStatus(true);
     const st = await fetchTelegramStatus();
     setBotStatus(st);
+    if (!st.configured || st.botError) {
+      setShowTokenEditor(true);
+    }
     setLoadingStatus(false);
   };
 
   useEffect(() => {
     loadStatus();
   }, []);
+
+  const hasAuthProof = Boolean(serverSessionToken || auth.currentUser);
+
+  const handleSaveBotToken = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const trimmed = newBotToken.trim();
+    if (!/^\d{5,15}:[A-Za-z0-9_-]{20,80}$/.test(trimmed)) {
+      window.dispatchEvent(
+        new CustomEvent('app-toast', {
+          detail: {
+            title: 'Некорректный формат токена',
+            message: 'Укажите токен от @BotFather вида 123456789:ABCdef...',
+            type: 'error'
+          }
+        })
+      );
+      return;
+    }
+
+    setIsUpdatingToken(true);
+    try {
+      let firebaseIdToken: string | undefined;
+      if (!serverSessionToken && auth.currentUser) {
+        try {
+          firebaseIdToken = await auth.currentUser.getIdToken();
+        } catch {
+          // fallback to password confirm if needed
+        }
+      }
+
+      const resp = await updateTelegramBotToken({
+        token: trimmed,
+        sessionToken: serverSessionToken,
+        firebaseIdToken,
+        authUserId: currentUser?.id,
+        authPassword: adminConfirmPassword || undefined
+      });
+
+      if (!resp.ok) {
+        if (resp.requiresAuth) {
+          setNeedsPasswordConfirm(true);
+        }
+        window.dispatchEvent(
+          new CustomEvent('app-toast', {
+            detail: {
+              title: 'Не удалось обновить токен',
+              message: resp.error || 'Проверьте токен и права доступа.',
+              type: 'error'
+            }
+          })
+        );
+        return;
+      }
+
+      if (resp.sessionToken) {
+        setServerSessionToken?.(resp.sessionToken);
+      }
+
+      setNewBotToken('');
+      setAdminConfirmPassword('');
+      setNeedsPasswordConfirm(false);
+      setShowTokenEditor(false);
+      setShowTokenChars(false);
+      setRecentChats([]);
+
+      setBotStatus({
+        configured: Boolean(resp.configured),
+        source: resp.source,
+        maskedToken: resp.maskedToken,
+        bot: resp.bot
+      });
+
+      logAction(
+        'UPDATE_TELEGRAM_TOKEN',
+        `Обновлён токен Telegram-бота (${resp.bot?.username ? `@${resp.bot.username}` : resp.maskedToken || 'новый бот'})`
+      );
+
+      window.dispatchEvent(
+        new CustomEvent('app-toast', {
+          detail: {
+            title: 'Токен бота обновлён',
+            message: resp.bot?.username
+              ? `Подключён бот @${resp.bot.username}.`
+              : 'Новый токен Telegram-бота сохранён на сервере.',
+            type: 'success'
+          }
+        })
+      );
+    } finally {
+      setIsUpdatingToken(false);
+    }
+  };
+
+  const handleResetBotToken = async (mode: 'revert_env' | 'clear_all') => {
+    setIsUpdatingToken(true);
+    try {
+      let firebaseIdToken: string | undefined;
+      if (!serverSessionToken && auth.currentUser) {
+        try {
+          firebaseIdToken = await auth.currentUser.getIdToken();
+        } catch {}
+      }
+      const resp = await resetTelegramBotToken({
+        mode,
+        sessionToken: serverSessionToken,
+        firebaseIdToken,
+        authUserId: currentUser?.id,
+        authPassword: adminConfirmPassword || undefined
+      });
+      if (!resp.ok) {
+        if (resp.requiresAuth) {
+          setNeedsPasswordConfirm(true);
+          setShowTokenEditor(true);
+        }
+        window.dispatchEvent(
+          new CustomEvent('app-toast', {
+            detail: {
+              title: 'Не удалось сбросить токен',
+              message: resp.error || 'Требуется подтверждение пароля.',
+              type: 'error'
+            }
+          })
+        );
+        return;
+      }
+      setRecentChats([]);
+      await loadStatus();
+      logAction(
+        'RESET_TELEGRAM_TOKEN',
+        mode === 'clear_all' ? 'Отключён токен Telegram-бота' : 'Сброшен токен из панели к значению переменной окружения'
+      );
+      window.dispatchEvent(
+        new CustomEvent('app-toast', {
+          detail: {
+            title: mode === 'clear_all' ? 'Бот отключён' : 'Токен сброшен',
+            message:
+              mode === 'clear_all'
+                ? 'Уведомления в Telegram остановлены.'
+                : 'Используется токен из переменной окружения (если задан).',
+            type: 'self'
+          }
+        })
+      );
+    } finally {
+      setIsUpdatingToken(false);
+    }
+  };
 
   const employeesWithTg = useMemo(
     () =>
@@ -358,56 +525,154 @@ export const TelegramSettings = () => {
         </div>
 
         <div className="p-6 space-y-6">
-          {/* Bot Status Banner */}
+          {/* Bot Status Banner & Token Management */}
           <div
-            className={`rounded-xl p-4 border flex flex-wrap items-start justify-between gap-4 ${
+            className={`rounded-xl p-4 border space-y-4 ${
               botStatus?.configured && !botStatus?.botError
                 ? 'bg-emerald-50/70 border-emerald-200 text-emerald-900'
                 : 'bg-amber-50 border-amber-200 text-amber-900'
             }`}
           >
-            <div className="flex items-start gap-3">
-              {botStatus?.configured && !botStatus?.botError ? (
-                <CheckCircle2 className="w-5 h-5 text-emerald-600 mt-0.5 shrink-0" />
-              ) : (
-                <AlertTriangle className="w-5 h-5 text-amber-600 mt-0.5 shrink-0" />
-              )}
-              <div className="text-xs space-y-1">
+            <div className="flex flex-wrap items-start justify-between gap-4">
+              <div className="flex items-start gap-3">
                 {botStatus?.configured && !botStatus?.botError ? (
-                  <>
-                    <div className="font-bold text-sm">
-                      Бот подключен: {botStatus.bot?.username ? `@${botStatus.bot.username}` : 'Активен'}
-                      {botStatus.bot?.firstName ? ` (${botStatus.bot.firstName})` : ''}
-                    </div>
-                    <p className="opacity-90">
-                      Токен бота безопасно хранится на сервере. Привяжите сотрудникам их Telegram ID во вкладке «Сотрудники» или через поиск ниже.
-                    </p>
-                  </>
-                ) : botStatus?.botError ? (
-                  <>
-                    <div className="font-bold text-sm">Ошибка проверки токена бота</div>
-                    <p className="opacity-90">{botStatus.botError}</p>
-                  </>
+                  <CheckCircle2 className="w-5 h-5 text-emerald-600 mt-0.5 shrink-0" />
                 ) : (
-                  <>
-                    <div className="font-bold text-sm">Telegram-бот пока не подключен</div>
-                    <p className="leading-relaxed">
-                      Чтобы отправка заработала: создайте бота через <b>@BotFather</b> в Telegram, скопируйте токен и добавьте его в переменную окружения <code>TELEGRAM_BOT_TOKEN</code> в настройках проекта (<b>Settings → Secrets</b>).
-                    </p>
-                  </>
+                  <AlertTriangle className="w-5 h-5 text-amber-600 mt-0.5 shrink-0" />
                 )}
+                <div className="text-xs space-y-1">
+                  {botStatus?.configured && !botStatus?.botError ? (
+                    <>
+                      <div className="font-bold text-sm">
+                        Бот подключен: {botStatus.bot?.username ? `@${botStatus.bot.username}` : 'Активен'}
+                        {botStatus.bot?.firstName ? ` (${botStatus.bot.firstName})` : ''}
+                      </div>
+                      <p className="opacity-90">
+                        Активный токен: <code className="font-mono">{botStatus.maskedToken || '••••••'}</code> (
+                        {botStatus.source === 'panel'
+                          ? 'задан в админ-панели'
+                          : 'из переменной окружения TELEGRAM_BOT_TOKEN'}
+                        ).
+                      </p>
+                    </>
+                  ) : botStatus?.botError ? (
+                    <>
+                      <div className="font-bold text-sm">Ошибка проверки токена бота</div>
+                      <p className="opacity-90">{botStatus.botError}</p>
+                    </>
+                  ) : (
+                    <>
+                      <div className="font-bold text-sm">Telegram-бот пока не подключен</div>
+                      <p className="leading-relaxed">
+                        Создайте бота через <b>@BotFather</b> в Telegram, скопируйте токен и вставьте его в форму ниже (или задайте <code>TELEGRAM_BOT_TOKEN</code> в <b>Settings → Secrets</b>).
+                      </p>
+                    </>
+                  )}
+                </div>
+              </div>
+
+              <div className="flex items-center gap-2 flex-wrap">
+                <button
+                  type="button"
+                  onClick={() => setShowTokenEditor((p) => !p)}
+                  className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white border border-current/20 text-xs font-semibold hover:bg-gray-50 transition-colors shrink-0"
+                >
+                  <KeyRound className="w-3.5 h-3.5" />
+                  {showTokenEditor ? 'Скрыть токен' : botStatus?.configured ? 'Сменить токен' : 'Указать токен'}
+                </button>
+                <button
+                  type="button"
+                  onClick={loadStatus}
+                  disabled={loadingStatus}
+                  className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white border border-current/20 text-xs font-semibold hover:bg-gray-50 transition-colors shrink-0"
+                >
+                  <RefreshCw className={`w-3.5 h-3.5 ${loadingStatus ? 'animate-spin' : ''}`} />
+                  Обновить статус
+                </button>
               </div>
             </div>
 
-            <button
-              type="button"
-              onClick={loadStatus}
-              disabled={loadingStatus}
-              className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white border border-current/20 text-xs font-semibold hover:bg-gray-50 transition-colors shrink-0"
-            >
-              <RefreshCw className={`w-3.5 h-3.5 ${loadingStatus ? 'animate-spin' : ''}`} />
-              Обновить статус
-            </button>
+            {showTokenEditor && (
+              <form
+                onSubmit={handleSaveBotToken}
+                className="bg-white rounded-lg border border-gray-200 p-4 text-gray-800 space-y-3"
+              >
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="text-xs font-bold text-gray-800 flex items-center gap-1.5">
+                    <KeyRound className="w-4 h-4 text-sky-600" />
+                    {botStatus?.configured ? 'Заменить токен Telegram-бота' : 'Подключить Telegram-бота по токену'}
+                  </div>
+                  {botStatus?.source === 'panel' && (
+                    <button
+                      type="button"
+                      onClick={() => handleResetBotToken('revert_env')}
+                      disabled={isUpdatingToken}
+                      className="inline-flex items-center gap-1 text-xs font-semibold text-gray-600 hover:text-red-600 transition-colors disabled:opacity-50"
+                      title="Сбросить токен, введённый в админке"
+                    >
+                      <RotateCcw className="w-3.5 h-3.5" />
+                      Сбросить токен панели
+                    </button>
+                  )}
+                </div>
+
+                <div className="grid grid-cols-1 md:grid-cols-12 gap-3 items-end">
+                  <div className={needsPasswordConfirm || !hasAuthProof ? 'md:col-span-5' : 'md:col-span-8'}>
+                    <label className="block text-[11px] font-medium text-gray-600 mb-1">
+                      Новый токен от @BotFather
+                    </label>
+                    <div className="relative">
+                      <input
+                        type={showTokenChars ? 'text' : 'password'}
+                        value={newBotToken}
+                        onChange={(e) => setNewBotToken(e.target.value)}
+                        placeholder="123456789:ABCdefGHIjklMNOpqrSTUvwxYZ..."
+                        autoComplete="off"
+                        className="w-full pl-3 pr-9 py-2 border border-gray-300 rounded-lg text-xs font-mono outline-none focus:border-sky-500"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => setShowTokenChars((p) => !p)}
+                        className="absolute right-2.5 top-1/2 -translate-y-1/2 text-gray-400 hover:text-gray-600"
+                        title={showTokenChars ? 'Скрыть' : 'Показать'}
+                      >
+                        {showTokenChars ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                      </button>
+                    </div>
+                  </div>
+
+                  {(needsPasswordConfirm || !hasAuthProof) && (
+                    <div className="md:col-span-4">
+                      <label className="block text-[11px] font-medium text-gray-600 mb-1">
+                        Пароль ({currentUser?.role === 'ceo' ? 'СЕО' : 'администратора'}) для подтверждения
+                      </label>
+                      <input
+                        type="password"
+                        value={adminConfirmPassword}
+                        onChange={(e) => setAdminConfirmPassword(e.target.value)}
+                        placeholder="Введите ваш пароль входа"
+                        autoComplete="current-password"
+                        className="w-full px-3 py-2 border border-gray-300 rounded-lg text-xs outline-none focus:border-sky-500"
+                      />
+                    </div>
+                  )}
+
+                  <div className={needsPasswordConfirm || !hasAuthProof ? 'md:col-span-3' : 'md:col-span-4'}>
+                    <button
+                      type="submit"
+                      disabled={isUpdatingToken || !newBotToken.trim()}
+                      className="w-full py-2 px-4 rounded-lg bg-sky-600 hover:bg-sky-700 text-white text-xs font-semibold transition-colors disabled:opacity-50"
+                    >
+                      {isUpdatingToken ? 'Проверка...' : 'Проверить и сохранить'}
+                    </button>
+                  </div>
+                </div>
+
+                <p className="text-[11px] text-gray-500 leading-relaxed">
+                  Токен проверяется сервером через Telegram API и хранится только в оперативной памяти сервера (в браузер не возвращается). После перезапуска сервера по умолчанию снова берётся переменная окружения <code>TELEGRAM_BOT_TOKEN</code> из <b>Settings → Secrets</b>.
+                </p>
+              </form>
+            )}
           </div>
 
           {/* Enable Toggle & Timing */}

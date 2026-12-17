@@ -33,6 +33,8 @@ export const DEFAULT_TELEGRAM_SETTINGS: TelegramSettings = {
 
 export interface TelegramBotStatus {
   configured: boolean;
+  source?: 'panel' | 'env' | 'none';
+  maskedToken?: string;
   bot?: { username?: string; firstName?: string };
   botError?: string;
 }
@@ -84,10 +86,109 @@ export const renderTelegramTemplate = (
 export async function fetchTelegramStatus(): Promise<TelegramBotStatus> {
   try {
     const res = await fetch('/api/telegram/status');
-    if (!res.ok) return { configured: false };
+    if (!res.ok) return { configured: false, source: 'none' };
     return await res.json();
   } catch {
-    return { configured: false };
+    return { configured: false, source: 'none' };
+  }
+}
+
+export async function createServerAuthSession(params: {
+  userId?: string | number;
+  password?: string;
+  firebaseIdToken?: string;
+}): Promise<string | null> {
+  try {
+    const res = await fetch('/api/auth/session', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'X-Requested-With': 'XMLHttpRequest'
+      },
+      body: JSON.stringify(params)
+    });
+    if (!res.ok) return null;
+    const data = await res.json();
+    return data?.ok && typeof data.token === 'string' ? data.token : null;
+  } catch {
+    return null;
+  }
+}
+
+export async function updateTelegramBotToken(params: {
+  token: string;
+  sessionToken?: string | null;
+  authUserId?: string | number;
+  authPassword?: string;
+  firebaseIdToken?: string;
+}): Promise<{
+  ok: boolean;
+  configured?: boolean;
+  source?: 'panel' | 'env' | 'none';
+  maskedToken?: string;
+  bot?: { username?: string; firstName?: string };
+  sessionToken?: string;
+  requiresAuth?: boolean;
+  error?: string;
+}> {
+  try {
+    const headers: Record<string, string> = {
+      'Content-Type': 'application/json',
+      'X-Requested-With': 'XMLHttpRequest'
+    };
+    if (params.sessionToken) {
+      headers['Authorization'] = `Bearer ${params.sessionToken}`;
+    }
+    const res = await fetch('/api/telegram/token', {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({
+        token: params.token.trim(),
+        authUserId: params.authUserId,
+        authPassword: params.authPassword,
+        firebaseIdToken: params.firebaseIdToken
+      })
+    });
+    return await res.json();
+  } catch (err: any) {
+    return { ok: false, error: err?.message || 'Ошибка сети при сохранении токена' };
+  }
+}
+
+export async function resetTelegramBotToken(params: {
+  mode?: 'revert_env' | 'clear_all';
+  sessionToken?: string | null;
+  authUserId?: string | number;
+  authPassword?: string;
+  firebaseIdToken?: string;
+}): Promise<{
+  ok: boolean;
+  configured?: boolean;
+  source?: 'panel' | 'env' | 'none';
+  requiresAuth?: boolean;
+  error?: string;
+}> {
+  try {
+    const headers: Record<string, string> = {
+      'Content-Type': 'application/json',
+      'X-Requested-With': 'XMLHttpRequest'
+    };
+    if (params.sessionToken) {
+      headers['Authorization'] = `Bearer ${params.sessionToken}`;
+    }
+    const res = await fetch('/api/telegram/token', {
+      method: 'DELETE',
+      headers,
+      body: JSON.stringify({
+        mode: params.mode || 'revert_env',
+        authUserId: params.authUserId,
+        authPassword: params.authPassword,
+        firebaseIdToken: params.firebaseIdToken
+      })
+    });
+    return await res.json();
+  } catch (err: any) {
+    return { ok: false, error: err?.message || 'Ошибка сети при сбросе токена' };
   }
 }
 

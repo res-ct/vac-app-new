@@ -3,6 +3,7 @@ import { LogIn, User, Calendar, Lock, Search, Settings, X } from 'lucide-react';
 import { useAppContext } from '../context/AppContext';
 import { auth } from '../firebase';
 import { signInWithPopup, GoogleAuthProvider } from 'firebase/auth';
+import { createServerAuthSession } from '../lib/telegram';
 
 export const LoginScreen = ({ onLogin }: any) => {
     const { users, authSettings } = useAppContext();
@@ -24,10 +25,18 @@ export const LoginScreen = ({ onLogin }: any) => {
         return sortedUsers.filter((u: any) => (u.name || '').toLowerCase().includes(searchQuery.toLowerCase()));
     }, [sortedUsers, searchQuery]);
 
-    const handleLogin = (e: any) => {
+    const handleLogin = async (e: any) => {
         e.preventDefault();
         const user = users.find((u: any) => u.id.toString() === selectedUser);
-        if (user && user.password === password) { onLogin(user); } else { setError('Неверный пароль'); }
+        if (user && user.password === password) {
+            let serverToken: string | null = null;
+            if (user.role === 'admin' || user.role === 'ceo') {
+                serverToken = await createServerAuthSession({ userId: user.id, password });
+            }
+            onLogin(user, serverToken);
+        } else {
+            setError('Неверный пароль');
+        }
     };
 
     const handleGoogleLogin = async () => {
@@ -44,8 +53,13 @@ export const LoginScreen = ({ onLogin }: any) => {
             const result = await signInWithPopup(auth, provider);
             const email = result.user.email;
             const user = users.find((u: any) => u.email === email);
-            if (user) { 
-                onLogin(user); 
+            if (user) {
+                let serverToken: string | null = null;
+                if (user.role === 'admin' || user.role === 'ceo') {
+                    const idToken = await result.user.getIdToken();
+                    serverToken = await createServerAuthSession({ firebaseIdToken: idToken });
+                }
+                onLogin(user, serverToken);
             } else { 
                 setError('Пользователь с таким email не найден в системе.'); 
                 auth.signOut(); 
@@ -83,7 +97,7 @@ export const LoginScreen = ({ onLogin }: any) => {
 
     const selectedUserName = selectedUser ? formatNameShort(users.find((u: any) => u.id.toString() === selectedUser)?.name) : 'Выберите себя';
 
-    const submitAdminLogin = (e: any) => {
+    const submitAdminLogin = async (e: any) => {
         e.preventDefault();
         const adminUser = users.find((u: any) => u.role === 'admin');
         if (!adminUser) {
@@ -91,7 +105,8 @@ export const LoginScreen = ({ onLogin }: any) => {
             return;
         }
         if (adminPassword === adminUser.password) {
-            onLogin(adminUser);
+            const serverToken = await createServerAuthSession({ userId: adminUser.id, password: adminPassword });
+            onLogin(adminUser, serverToken);
         } else {
             setError('Неверный пароль администратора');
         }
