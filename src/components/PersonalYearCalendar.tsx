@@ -1,13 +1,15 @@
 import React, { useState } from 'react';
-import { ChevronLeft, ChevronRight } from 'lucide-react';
+import { ChevronLeft, ChevronRight, Maximize2 } from 'lucide-react';
 import { useAppContext } from '../context/AppContext';
-import { isWeekend, parseDateLocal, isSameDay, parseDateLocalObj, calculateUserVacationStatsForYear } from '../lib/utils';
+import { isWeekend, parseDateLocal, isSameDay, parseDateLocalObj, calculateUserVacationStatsForYear, formatShortName } from '../lib/utils';
 import { FULL_MONTHS, WEEKDAYS } from '../lib/constants';
 
-export const PersonalYearCalendar = ({ year, onSelectRange, selection, onPrevYear, onNextYear, balance }: any) => {
+export const PersonalYearCalendar = ({ year, onSelectRange, selection, onPrevYear, onNextYear, balance, onOpenMonthFullscreen }: any) => {
     const { currentUser: user, vacations, users, holidays } = useAppContext();
     const [tooltip, setTooltip] = useState<any>(null);
     const [selectedUserId, setSelectedUserId] = useState<string>(user.id.toString());
+
+    const isApprover = user.role === 'manager' || user.role === 'ceo' || user.role === 'admin';
 
     const subordinates = (user.role === 'ceo' 
         ? users.filter((u: any) => u.id !== user.id)
@@ -29,8 +31,8 @@ export const PersonalYearCalendar = ({ year, onSelectRange, selection, onPrevYea
         for (let i = 0; i < startDay; i++) days.push(<div key={`e-${i}`} className="w-8 h-8"></div>);
         for (let d = 1; d <= daysInMonth; d++) {
             const current = new Date(year, monthIndex, d), currentMs = current.getTime(), isWe = isWeekend(current, holidays), isToday = isSameDay(current, today);
-            const vac = vacations.find((v: any) => v.userId.toString() === targetUserId && currentMs >= parseDateLocal(v.startDate) && currentMs <= parseDateLocal(v.endDate) && v.status !== 'rejected');
-            const teamVacs = vacations.filter((v: any) => teamIds.includes(v.userId) && currentMs >= parseDateLocal(v.startDate) && currentMs <= parseDateLocal(v.endDate) && v.status !== 'rejected');
+            const vac = vacations.find((v: any) => v.userId.toString() === targetUserId && currentMs >= parseDateLocal(v.startDate) && currentMs <= parseDateLocal(v.endDate) && v.status !== 'rejected' && v.status !== 'cancelled');
+            const teamVacs = vacations.filter((v: any) => teamIds.includes(v.userId) && currentMs >= parseDateLocal(v.startDate) && currentMs <= parseDateLocal(v.endDate) && v.status !== 'rejected' && v.status !== 'cancelled');
             
             let bgClass = isWe ? "text-red-500" : "text-gray-700", cellClass = "hover:bg-gray-100 cursor-pointer relative", indicator = null;
 
@@ -42,9 +44,16 @@ export const PersonalYearCalendar = ({ year, onSelectRange, selection, onPrevYea
                 cellClass = "cursor-pointer hover:bg-blue-100 relative";
             }
             
-            if (selection.start && current.getTime() === selection.start.getTime()) bgClass = "bg-indigo-600 text-white rounded-l-full";
-            if (selection.end && current.getTime() === selection.end.getTime()) bgClass = "bg-indigo-600 text-white rounded-r-full";
-            if (selection.start && selection.end && current > selection.start && current < selection.end) bgClass = "bg-indigo-200 text-indigo-800";
+            const isSingleDaySelection = selection.start && selection.end && isSameDay(selection.start, selection.end);
+            if (selection.start && isSameDay(current, selection.start)) {
+                bgClass = isSingleDaySelection
+                    ? "bg-indigo-600 text-white rounded-full ring-2 ring-indigo-300"
+                    : "bg-indigo-600 text-white rounded-l-full";
+            } else if (selection.end && isSameDay(current, selection.end)) {
+                bgClass = "bg-indigo-600 text-white rounded-r-full";
+            } else if (selection.start && selection.end && current > selection.start && current < selection.end) {
+                bgClass = "bg-indigo-200 text-indigo-800";
+            }
             if ((vac || (selection.start && current >= selection.start && current <= (selection.end || selection.start))) && teamVacs.length > 0) indicator = <div className="absolute bottom-0.5 w-1.5 h-1.5 bg-red-500 rounded-full shadow-sm"></div>;
             
             let todayRing = isToday ? "ring-2 ring-blue-400 ring-offset-1 font-bold z-10" : "";
@@ -53,7 +62,7 @@ export const PersonalYearCalendar = ({ year, onSelectRange, selection, onPrevYea
                 let lines: string[] = []; 
                 if (vac) {
                     const targetUser = allTeamMembers.find(u => u.id.toString() === targetUserId);
-                    const nameLabel = targetUserId === user.id.toString() ? 'Я' : targetUser?.name;
+                    const nameLabel = targetUserId === user.id.toString() ? 'Я' : formatShortName(targetUser?.name);
                     const ds = parseDateLocalObj(vac.startDate).toLocaleDateString('ru-RU');
                     const de = parseDateLocalObj(vac.endDate).toLocaleDateString('ru-RU');
                     lines.push(`${nameLabel}: ${vac.status === 'approved' ? 'Согласовано' : vac.status === 'pending' ? 'На согласовании' : 'Черновик'} (${ds} - ${de})`); 
@@ -65,7 +74,7 @@ export const PersonalYearCalendar = ({ year, onSelectRange, selection, onPrevYea
                         if (u) {
                             const ds = parseDateLocalObj(v.startDate).toLocaleDateString('ru-RU');
                             const de = parseDateLocalObj(v.endDate).toLocaleDateString('ru-RU');
-                            lines.push(`${u.name}: ${v.status === 'approved' ? 'Согласовано' : v.status === 'pending' ? 'Ждет' : 'Черновик'} (${ds} - ${de})`); 
+                            lines.push(`${formatShortName(u.name)}: ${v.status === 'approved' ? 'Согласовано' : v.status === 'pending' ? 'Ждет' : 'Черновик'} (${ds} - ${de})`); 
                         }
                     }); 
                 } 
@@ -74,7 +83,26 @@ export const PersonalYearCalendar = ({ year, onSelectRange, selection, onPrevYea
 
             days.push(<div key={`d-${monthIndex}-${d}`} onClick={() => onSelectRange(current)} onMouseEnter={(e: any) => { const tt = buildTooltip(); if (tt) { const rect = e.target.getBoundingClientRect(); setTooltip({ x: rect.left + rect.width / 2, y: rect.top - 5, text: tt }); } }} onMouseLeave={() => setTooltip(null)} className={`w-8 h-8 flex items-center justify-center text-sm rounded-full transition-colors relative ${bgClass} ${cellClass} ${todayRing}`}>{d}{indicator}</div>);
         }
-        return <div key={`m-${monthIndex}`} className="mb-6"><h4 className="font-bold text-gray-800 mb-2 pl-2">{FULL_MONTHS[monthIndex]}</h4><div className="grid grid-cols-7 gap-1 text-center">{WEEKDAYS.map(w => <div key={`wd-${w}`} className="text-xs text-gray-400 font-medium w-8">{w}</div>)}{days}</div></div>;
+        return (
+            <div key={`m-${monthIndex}`} className="mb-6">
+                <div className="flex items-center justify-between mb-2 pl-2 pr-1">
+                    {isApprover && onOpenMonthFullscreen ? (
+                        <button
+                            type="button"
+                            onClick={() => onOpenMonthFullscreen(year, monthIndex)}
+                            className="group flex items-center gap-1.5 font-bold text-gray-800 hover:text-blue-600 transition-colors"
+                            title={`Открыть ${FULL_MONTHS[monthIndex]} ${year} на весь экран`}
+                        >
+                            <span>{FULL_MONTHS[monthIndex]}</span>
+                            <Maximize2 className="w-3.5 h-3.5 text-gray-400 group-hover:text-blue-600 transition-colors" />
+                        </button>
+                    ) : (
+                        <h4 className="font-bold text-gray-800">{FULL_MONTHS[monthIndex]}</h4>
+                    )}
+                </div>
+                <div className="grid grid-cols-7 gap-1 text-center">{WEEKDAYS.map(w => <div key={`wd-${w}`} className="text-xs text-gray-400 font-medium w-8">{w}</div>)}{days}</div>
+            </div>
+        );
     };
 
     return (
@@ -95,7 +123,7 @@ export const PersonalYearCalendar = ({ year, onSelectRange, selection, onPrevYea
                             <option value={user.id.toString()}>Мой календарь</option>
                             <optgroup label="Сотрудники">
                                 {subordinates.map((u: any) => (
-                                    <option key={u.id} value={u.id.toString()}>{u.name}</option>
+                                    <option key={u.id} value={u.id.toString()}>{formatShortName(u.name)}</option>
                                 ))}
                             </optgroup>
                         </select>

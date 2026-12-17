@@ -231,7 +231,7 @@ export const calculateUserVacationStatsForYear = (
         : Number(user.carryOverDays ?? 0);
 
     const baseYear = Math.min(CURRENT_YEAR, targetYear);
-    const userVacs = (vacations || []).filter((v: any) => v.userId === user.id && v.status !== 'rejected');
+    const userVacs = (vacations || []).filter((v: any) => v.userId === user.id && v.status !== 'rejected' && v.status !== 'cancelled');
 
     let accumulatedCarryOver = initialCarryOver;
 
@@ -324,4 +324,11 @@ export const getApproverForUser = (user: any, users: any[]) => {
     if (user.role === 'manager') return users.find(u => u.role === 'ceo') || users.find(u => u.role === 'admin');
     const deptManager = users.find(u => u.department === user.department && u.role === 'manager');
     return deptManager || users.find(u => u.role === 'ceo') || users.find(u => u.role === 'admin');
+};
+
+export const formatShortName = (fullName?: string | null): string => {
+    if (!fullName) return '';
+    const parts = fullName.trim().split(/\s+/).filter(Boolean);
+    if (parts.length <= 1) return parts[0] || '';
+    return `${parts[0]} ${parts[1]}`;
 };

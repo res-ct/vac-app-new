@@ -45,7 +45,7 @@ export const CarryOverModal: React.FC<CarryOverModalProps> = ({
 
     if (!isOpen || !effectiveUser) return null;
 
-    const isAdmin = currentUser?.role === 'admin';
+    const isAdmin = currentUser?.role === 'admin' || currentUser?.role === 'ceo';
     const suggested = calculateSuggestedCarryOver(effectiveUser, vacations, holidays, selectedYear);
     const quotaAccrued = calculateAccruedQuotaForYear(effectiveUser, selectedYear, 28);
     const historyList = Array.isArray(effectiveUser.carryOverHistory) ? effectiveUser.carryOverHistory : [];

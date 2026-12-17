@@ -45,13 +45,13 @@ export const AuditLogViewer = () => {
                         {auditLogs.length === 0 && (<tr><td colSpan={5} className="p-8 text-center text-gray-400">Журнал пуст</td></tr>)}
                         {auditLogs.map((log: any) => {
                             const date = new Date(log.timestamp);
-                            const isDestructive = log.type.includes('DELETE') || log.type.includes('EDIT') || log.type.includes('REJECT');
+                            const isDestructive = log.type.includes('DELETE') || log.type.includes('EDIT') || log.type.includes('REJECT') || log.type.includes('CANCEL');
                             const canRestore = (!!log.previousData || log.type.includes('ADD') || log.type.includes('CREATE')) && (log.type.includes('USER') || log.type.includes('DEPT') || log.type.includes('VACATION'));
                             return (
                                 <tr key={log._docId} className={`hover:bg-gray-50 transition-colors ${log.reverted ? 'opacity-50' : ''}`}>
                                     <td className="p-3 text-gray-500 text-xs">{date.toLocaleDateString()} <span className="font-medium">{date.toLocaleTimeString()}</span></td>
                                     <td className="p-3 font-medium text-gray-700">{log.userName}</td>
-                                    <td className="p-3"><span className={`inline-flex px-2 py-0.5 rounded text-[10px] font-bold ${log.type.includes('DELETE') ? 'bg-red-100 text-red-700' : (log.type.includes('ADD') || log.type.includes('CREATE')) ? 'bg-green-100 text-green-700' : log.type.includes('RESTORE') ? 'bg-purple-100 text-purple-700' : 'bg-blue-100 text-blue-700'}`}>{log.type}</span></td>
+                                    <td className="p-3"><span className={`inline-flex px-2 py-0.5 rounded text-[10px] font-bold ${log.type.includes('DELETE') || log.type.includes('CANCEL') ? 'bg-red-100 text-red-700' : (log.type.includes('ADD') || log.type.includes('CREATE')) ? 'bg-green-100 text-green-700' : log.type.includes('RESTORE') ? 'bg-purple-100 text-purple-700' : 'bg-blue-100 text-blue-700'}`}>{log.type}</span></td>
                                     <td className={`p-3 ${isDestructive ? 'text-gray-900 font-medium' : 'text-gray-600'}`}>{log.details}</td>
                                     <td className="p-3 text-right">{log.reverted ? (<span className="text-xs text-gray-400 flex items-center justify-end gap-1"><CheckCircle className="w-3 h-3"/> Отменено</span>) : canRestore ? (<button onClick={() => setRestoreModal(log)} className="text-indigo-600 hover:text-indigo-800 bg-indigo-50 hover:bg-indigo-100 px-2 py-1 rounded text-xs flex items-center justify-end gap-1 ml-auto transition-colors" title="Отменить действие"><RotateCcw className="w-3 h-3" /> Возврат</button>) : null}</td>
                                 </tr>

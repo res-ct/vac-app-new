@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
 import { ArrowLeft, Users, TrendingUp, PieChart, AlertCircle, CheckCircle, Building, Calendar, ChevronLeft, ChevronRight, FileSpreadsheet } from 'lucide-react';
 import { useAppContext } from '../context/AppContext';
-import { countBillableDaysForYear, calculateUserVacationStatsForYear } from '../lib/utils';
+import { countBillableDaysForYear, calculateUserVacationStatsForYear, formatShortName } from '../lib/utils';
 import { CURRENT_YEAR } from '../lib/constants';
 import { exportVacationsTableToExcel } from '../lib/excelExport';
 
@@ -103,7 +103,7 @@ export const ManagerAnalyticsPage = ({ onBack }: any) => {
                 </div>
             </div>
             <div className="grid grid-cols-1 md:grid-cols-3 gap-6"><div className="bg-white p-6 rounded-xl shadow-sm border border-gray-200"><div className="flex items-center justify-between mb-4"><h3 className="text-gray-500 font-medium text-sm">Всего сотрудников</h3><Users className="w-5 h-5 text-emerald-500" /></div><div className="text-3xl font-bold text-gray-800">{totalUsers}</div></div><div className="bg-white p-6 rounded-xl shadow-sm border border-gray-200"><div className="flex items-center justify-between mb-4"><h3 className="text-gray-500 font-medium text-sm">Самый нагруженный месяц ({selectedYear})</h3><TrendingUp className="w-5 h-5 text-amber-500" /></div><div className="text-3xl font-bold text-gray-800 capitalize">{peakMonth}</div></div><div className="bg-white p-6 rounded-xl shadow-sm border border-gray-200"><div className="flex items-center justify-between mb-4"><h3 className="text-gray-500 font-medium text-sm">Использовано дней ({selectedYear})</h3><PieChart className="w-5 h-5 text-blue-500" /></div><div className="text-3xl font-bold text-gray-800">{totalDaysPlanned}</div></div></div>
-            <div className="bg-white rounded-xl shadow-sm border border-gray-200 p-6"><h3 className="font-bold text-gray-800 mb-4 flex items-center gap-2"><AlertCircle className="w-5 h-5 text-red-500" />Зона внимания: Риск выгорания</h3>{burnoutRiskUsers.length > 0 ? (<div className="bg-red-50 border border-red-100 rounded-lg p-4"><p className="text-sm text-red-800 mb-2">Следующие сотрудники еще не запланировали отпуск в {selectedYear} году:</p><div className="flex flex-wrap gap-2">{burnoutRiskUsers.map((u: any) => (<span key={u._docId || u.id} className="inline-flex items-center gap-2 bg-white px-3 py-1 rounded-full text-sm border border-red-200 text-gray-700"><div className="w-5 h-5 rounded-full bg-red-100 text-[10px] flex items-center justify-center font-bold text-red-600">{u.avatar}</div>{u.name} {isAllCompany && <span className="text-xs text-gray-400">({u.department})</span>}</span>))}</div></div>) : (<div className="bg-green-50 border border-green-100 rounded-lg p-4 flex items-center gap-2 text-green-700"><CheckCircle className="w-5 h-5" />Все сотрудники запланировали отдых в {selectedYear} году.</div>)}</div>
+            <div className="bg-white rounded-xl shadow-sm border border-gray-200 p-6"><h3 className="font-bold text-gray-800 mb-4 flex items-center gap-2"><AlertCircle className="w-5 h-5 text-red-500" />Зона внимания: Риск выгорания</h3>{burnoutRiskUsers.length > 0 ? (<div className="bg-red-50 border border-red-100 rounded-lg p-4"><p className="text-sm text-red-800 mb-2">Следующие сотрудники еще не запланировали отпуск в {selectedYear} году:</p><div className="flex flex-wrap gap-2">{burnoutRiskUsers.map((u: any) => (<span key={u._docId || u.id} className="inline-flex items-center gap-2 bg-white px-3 py-1 rounded-full text-sm border border-red-200 text-gray-700"><div className="w-5 h-5 rounded-full bg-red-100 text-[10px] flex items-center justify-center font-bold text-red-600">{u.avatar}</div>{formatShortName(u.name)} {isAllCompany && <span className="text-xs text-gray-400">({u.department})</span>}</span>))}</div></div>) : (<div className="bg-green-50 border border-green-100 rounded-lg p-4 flex items-center gap-2 text-green-700"><CheckCircle className="w-5 h-5" />Все сотрудники запланировали отдых в {selectedYear} году.</div>)}</div>
             
             <div className="bg-white rounded-xl shadow-sm border border-gray-200 overflow-hidden">
                 <div className="p-6 border-b border-gray-200">
@@ -126,7 +126,7 @@ export const ManagerAnalyticsPage = ({ onBack }: any) => {
                                     <td className="p-4">
                                         <div className="flex items-center gap-3">
                                             <div className="w-8 h-8 rounded-full bg-gray-200 flex items-center justify-center font-bold text-gray-600 text-xs">{u.avatar}</div>
-                                            <span className="font-medium text-gray-800">{u.name}</span>
+                                            <span className="font-medium text-gray-800">{formatShortName(u.name)}</span>
                                         </div>
                                     </td>
                                     {isAllCompany && <td className="p-4 text-sm text-gray-600">{u.department}</td>}
