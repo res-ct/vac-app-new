@@ -12,6 +12,7 @@ export interface TelegramSettings {
   employeeTemplate: string;
   managerTemplate: string;
   replacementTemplate: string;
+  appsScriptUrl?: string;
 }
 
 export const DEFAULT_TELEGRAM_SETTINGS: TelegramSettings = {
@@ -23,6 +24,7 @@ export const DEFAULT_TELEGRAM_SETTINGS: TelegramSettings = {
   hrChatId: '',
   notifyOnSubmit: true,
   notifyOnDecision: true,
+  appsScriptUrl: '',
   employeeTemplate:
     '🌴 <b>Напоминание о предстоящем отпуске</b>\n\nЗдравствуйте, {{name}}!\nВаш отпуск начинается <b>{{daysLeftText}}</b>: с <b>{{startDate}}</b> по <b>{{endDate}}</b> ({{days}} дн.).\nЗаместитель: {{replacement}}\n\nНе забудьте передать задачи и скачать заявление в системе.',
   managerTemplate:
@@ -84,8 +86,24 @@ export const renderTelegramTemplate = (
   return out;
 };
 
+const APPS_SCRIPT_URL_REGEX = /^https:\/\/script\.google\.com\/macros\/(?:u\/\d+\/)?s\/[A-Za-z0-9_-]{10,200}\/exec$/i;
+
+let runtimeAppsScriptUrl = '';
+
+export function isValidAppsScriptUrl(url?: string | null): boolean {
+  if (!url) return false;
+  return APPS_SCRIPT_URL_REGEX.test(url.trim());
+}
+
+export function setRuntimeAppsScriptUrl(url?: string | null) {
+  const cleaned = (url || '').trim();
+  runtimeAppsScriptUrl = isValidAppsScriptUrl(cleaned) ? cleaned : '';
+}
+
 function getConfiguredApiBase(): string {
-  return ((import.meta as any)?.env?.VITE_API_BASE_URL || '').trim().replace(/\/+$/, '');
+  const envBase = ((import.meta as any)?.env?.VITE_API_BASE_URL || '').trim().replace(/\/+$/, '');
+  if (envBase) return envBase;
+  return runtimeAppsScriptUrl;
 }
 
 export function isAppsScriptBackend(): boolean {
@@ -132,10 +150,12 @@ async function safeReadJson<T = any>(res: Response): Promise<T | null> {
   }
 }
 
-export async function fetchTelegramStatus(): Promise<TelegramBotStatus> {
+export async function fetchTelegramStatus(overrideAppsScriptUrl?: string): Promise<TelegramBotStatus> {
   try {
-    const url = isAppsScriptBackend()
-      ? `${getConfiguredApiBase()}?action=status`
+    const explicit = (overrideAppsScriptUrl || '').trim();
+    const useGas = explicit ? isValidAppsScriptUrl(explicit) : isAppsScriptBackend();
+    const url = useGas
+      ? `${explicit || getConfiguredApiBase()}?action=status`
       : resolveApiUrl('api/telegram/status');
     const res = await fetch(url);
     const data = await safeReadJson<TelegramBotStatus>(res);
