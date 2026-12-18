@@ -16,7 +16,8 @@ import {
   fetchTelegramStatus,
   processUpcomingTelegramReminders,
   sendTelegramDecisionNotification,
-  sendTelegramSubmitNotification
+  sendTelegramSubmitNotification,
+  setRuntimeAppsScriptUrl
 } from './lib/telegram';
 import { Header } from './components/Header';
 import { LoginScreen } from './components/LoginScreen';
@@ -245,7 +246,9 @@ export default function App() {
     const unsubTelegram = onSnapshot(doc(db, 'artifacts', appId, 'public', 'data', 'settings', 'telegram'),
       (snap) => {
         if (snap.exists()) {
-          setTelegramSettings({ ...DEFAULT_TELEGRAM_SETTINGS, ...snap.data() });
+          const merged = { ...DEFAULT_TELEGRAM_SETTINGS, ...snap.data() };
+          setRuntimeAppsScriptUrl(merged.appsScriptUrl);
+          setTelegramSettings(merged);
         }
       },
       (err) => console.error("Telegram settings snapshot error:", err)
