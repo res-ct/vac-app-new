@@ -194,6 +194,14 @@ async function authenticateAdminOrCeoFromCredentials(input: {
 }
 
 async function verifyAdminOrCeoRequest(req: Request): Promise<{ userId: string; role: string } | null> {
+  const customSessionHeader = req.headers['x-admin-session'];
+  if (typeof customSessionHeader === 'string' && customSessionHeader.trim()) {
+    const verified = verifySessionToken(customSessionHeader.trim());
+    if (verified && (verified.role === 'admin' || verified.role === 'ceo')) {
+      return verified;
+    }
+  }
+
   const authHeader = req.headers.authorization;
   if (typeof authHeader === 'string' && authHeader.startsWith('Bearer ')) {
     const verified = verifySessionToken(authHeader.slice(7).trim());
@@ -268,6 +276,25 @@ async function startServer() {
   const app = express();
   app.set('trust proxy', 1);
   app.use(express.json({ limit: '64kb' }));
+
+  app.use('/api', (req: Request, res: Response, next: NextFunction) => {
+    const origin = req.headers.origin;
+    if (
+      typeof origin === 'string' &&
+      (origin.startsWith('https://') ||
+        origin.startsWith('http://localhost') ||
+        origin.startsWith('http://127.0.0.1'))
+    ) {
+      res.setHeader('Access-Control-Allow-Origin', origin);
+      res.setHeader('Vary', 'Origin');
+      res.setHeader('Access-Control-Allow-Methods', 'GET, POST, DELETE, OPTIONS');
+      res.setHeader('Access-Control-Allow-Headers', 'Content-Type, X-Requested-With, X-Admin-Session');
+    }
+    if (req.method === 'OPTIONS') {
+      return res.sendStatus(204);
+    }
+    return next();
+  });
 
   app.post('/api/auth/session', checkStrictRateLimit, async (req: Request, res: Response) => {
     if (!isSameOriginOrAjax(req)) {
@@ -418,10 +445,13 @@ async function startServer() {
     runtimeTokenCleared = mode === 'clear_all';
     cachedBotInfo = null;
 
+    const freshSessionToken = signSessionToken(authUser);
+
     return res.json({
       ok: true,
       configured: Boolean(getBotToken()),
-      source: getTokenSource()
+      source: getTokenSource(),
+      sessionToken: freshSessionToken
     });
   });
 
@@ -523,6 +553,10 @@ async function startServer() {
     }
   });
 
+  app.use('/api', (_req: Request, res: Response) => {
+    res.status(404).json({ ok: false, error: 'Маршрут API не найден.' });
+  });
+
   const isProd = process.env.NODE_ENV === 'production';
   const distPath = path.resolve(process.cwd(), 'dist');
 
@@ -530,7 +564,7 @@ async function startServer() {
     try {
       const { createServer: createViteServer } = await import('vite');
       const vite = await createViteServer({
-        server: { middlewareMode: true },
+        server: { middlewareMode: true, hmr: false },
         appType: 'spa'
       });
       app.use(vite.middlewares);

@@ -33,10 +33,11 @@ export const DEFAULT_TELEGRAM_SETTINGS: TelegramSettings = {
 
 export interface TelegramBotStatus {
   configured: boolean;
-  source?: 'panel' | 'env' | 'none';
+  source?: 'panel' | 'env' | 'apps_script' | 'none';
   maskedToken?: string;
   bot?: { username?: string; firstName?: string };
   botError?: string;
+  backendUnavailable?: boolean;
 }
 
 export interface TelegramChatCandidate {
@@ -83,13 +84,67 @@ export const renderTelegramTemplate = (
   return out;
 };
 
+function getConfiguredApiBase(): string {
+  return ((import.meta as any)?.env?.VITE_API_BASE_URL || '').trim().replace(/\/+$/, '');
+}
+
+export function isAppsScriptBackend(): boolean {
+  const base = getConfiguredApiBase();
+  return /script\.google(usercontent)?\.com/i.test(base);
+}
+
+function resolveApiUrl(apiPath: string): string {
+  const cleanPath = apiPath.replace(/^\/+/, '');
+  const envBase = getConfiguredApiBase();
+  if (envBase) {
+    return `${envBase}/${cleanPath}`;
+  }
+  if (typeof document !== 'undefined' && document.baseURI) {
+    try {
+      return new URL(cleanPath, document.baseURI).toString();
+    } catch {
+      return `/${cleanPath}`;
+    }
+  }
+  return `/${cleanPath}`;
+}
+
+async function postAppsScript<T = any>(payload: Record<string, any>): Promise<T | null> {
+  const url = getConfiguredApiBase();
+  if (!url) return null;
+  const res = await fetch(url, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'text/plain;charset=utf-8'
+    },
+    body: JSON.stringify(payload)
+  });
+  return await safeReadJson<T>(res);
+}
+
+async function safeReadJson<T = any>(res: Response): Promise<T | null> {
+  try {
+    const text = await res.text();
+    if (!text) return null;
+    return JSON.parse(text) as T;
+  } catch {
+    return null;
+  }
+}
+
 export async function fetchTelegramStatus(): Promise<TelegramBotStatus> {
   try {
-    const res = await fetch('/api/telegram/status');
-    if (!res.ok) return { configured: false, source: 'none' };
-    return await res.json();
+    const url = isAppsScriptBackend()
+      ? `${getConfiguredApiBase()}?action=status`
+      : resolveApiUrl('api/telegram/status');
+    const res = await fetch(url);
+    const data = await safeReadJson<TelegramBotStatus>(res);
+    if (!res.ok || !data || typeof data.configured !== 'boolean') {
+      return { configured: false, source: 'none', backendUnavailable: true };
+    }
+    return { ...data, backendUnavailable: false };
   } catch {
-    return { configured: false, source: 'none' };
+    return { configured: false, source: 'none', backendUnavailable: true };
   }
 }
 
@@ -99,7 +154,11 @@ export async function createServerAuthSession(params: {
   firebaseIdToken?: string;
 }): Promise<string | null> {
   try {
-    const res = await fetch('/api/auth/session', {
+    if (isAppsScriptBackend()) {
+      const data = await postAppsScript({ action: 'session', ...params });
+      return data?.ok && typeof data.token === 'string' ? data.token : null;
+    }
+    const res = await fetch(resolveApiUrl('api/auth/session'), {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
@@ -108,7 +167,7 @@ export async function createServerAuthSession(params: {
       body: JSON.stringify(params)
     });
     if (!res.ok) return null;
-    const data = await res.json();
+    const data = await safeReadJson(res);
     return data?.ok && typeof data.token === 'string' ? data.token : null;
   } catch {
     return null;
@@ -124,7 +183,7 @@ export async function updateTelegramBotToken(params: {
 }): Promise<{
   ok: boolean;
   configured?: boolean;
-  source?: 'panel' | 'env' | 'none';
+  source?: 'panel' | 'env' | 'apps_script' | 'none';
   maskedToken?: string;
   bot?: { username?: string; firstName?: string };
   sessionToken?: string;
@@ -132,14 +191,32 @@ export async function updateTelegramBotToken(params: {
   error?: string;
 }> {
   try {
+    if (isAppsScriptBackend()) {
+      const data = await postAppsScript({
+        action: 'setToken',
+        token: params.token.trim(),
+        sessionToken: params.sessionToken,
+        authUserId: params.authUserId,
+        authPassword: params.authPassword,
+        firebaseIdToken: params.firebaseIdToken
+      });
+      return (
+        data || {
+          ok: false,
+          error:
+            'Google Apps Script не вернул JSON. Проверьте, что в настройках развёртывания указан доступ «Все (Anyone)».'
+        }
+      );
+    }
+
     const headers: Record<string, string> = {
       'Content-Type': 'application/json',
       'X-Requested-With': 'XMLHttpRequest'
     };
     if (params.sessionToken) {
-      headers['Authorization'] = `Bearer ${params.sessionToken}`;
+      headers['X-Admin-Session'] = params.sessionToken;
     }
-    const res = await fetch('/api/telegram/token', {
+    const res = await fetch(resolveApiUrl('api/telegram/token'), {
       method: 'POST',
       headers,
       body: JSON.stringify({
@@ -149,7 +226,17 @@ export async function updateTelegramBotToken(params: {
         firebaseIdToken: params.firebaseIdToken
       })
     });
-    return await res.json();
+    const data = await safeReadJson(res);
+    if (!data) {
+      return {
+        ok: false,
+        error:
+          res.status === 404 || res.status === 405
+            ? 'На этом домене не запущена серверная часть приложения (статическая выгрузка). Обновите публикацию или подключите сервер.'
+            : `Сервер вернул некорректный ответ (HTTP ${res.status}). Обновите публикацию сайта и страницу.`
+      };
+    }
+    return data;
   } catch (err: any) {
     return { ok: false, error: err?.message || 'Ошибка сети при сохранении токена' };
   }
@@ -164,19 +251,37 @@ export async function resetTelegramBotToken(params: {
 }): Promise<{
   ok: boolean;
   configured?: boolean;
-  source?: 'panel' | 'env' | 'none';
+  source?: 'panel' | 'env' | 'apps_script' | 'none';
+  sessionToken?: string;
   requiresAuth?: boolean;
   error?: string;
 }> {
   try {
+    if (isAppsScriptBackend()) {
+      const data = await postAppsScript({
+        action: 'resetToken',
+        mode: params.mode || 'revert_env',
+        sessionToken: params.sessionToken,
+        authUserId: params.authUserId,
+        authPassword: params.authPassword,
+        firebaseIdToken: params.firebaseIdToken
+      });
+      return (
+        data || {
+          ok: false,
+          error: 'Google Apps Script не вернул корректный ответ при сбросе токена.'
+        }
+      );
+    }
+
     const headers: Record<string, string> = {
       'Content-Type': 'application/json',
       'X-Requested-With': 'XMLHttpRequest'
     };
     if (params.sessionToken) {
-      headers['Authorization'] = `Bearer ${params.sessionToken}`;
+      headers['X-Admin-Session'] = params.sessionToken;
     }
-    const res = await fetch('/api/telegram/token', {
+    const res = await fetch(resolveApiUrl('api/telegram/token'), {
       method: 'DELETE',
       headers,
       body: JSON.stringify({
@@ -186,7 +291,17 @@ export async function resetTelegramBotToken(params: {
         firebaseIdToken: params.firebaseIdToken
       })
     });
-    return await res.json();
+    const data = await safeReadJson(res);
+    if (!data) {
+      return {
+        ok: false,
+        error:
+          res.status === 404 || res.status === 405
+            ? 'На этом домене не запущена серверная часть приложения (статическая выгрузка).'
+            : `Сервер вернул некорректный ответ (HTTP ${res.status}).`
+      };
+    }
+    return data;
   } catch (err: any) {
     return { ok: false, error: err?.message || 'Ошибка сети при сбросе токена' };
   }
@@ -198,8 +313,12 @@ export async function fetchTelegramUpdates(): Promise<{
   error?: string;
 }> {
   try {
-    const res = await fetch('/api/telegram/updates');
-    return await res.json();
+    const url = isAppsScriptBackend()
+      ? `${getConfiguredApiBase()}?action=updates`
+      : resolveApiUrl('api/telegram/updates');
+    const res = await fetch(url);
+    const data = await safeReadJson(res);
+    return data || { ok: false, error: `Сервер вернул некорректный ответ (HTTP ${res.status})` };
   } catch (err: any) {
     return { ok: false, error: err?.message || 'Ошибка сети при обращении к серверу' };
   }
@@ -210,7 +329,17 @@ export async function sendTelegramMessage(
   text: string
 ): Promise<{ ok: boolean; error?: string; messageId?: number }> {
   try {
-    const res = await fetch('/api/telegram/send', {
+    if (isAppsScriptBackend()) {
+      const data = await postAppsScript({
+        action: 'send',
+        chatId: String(chatId).trim(),
+        text,
+        parseMode: 'HTML'
+      });
+      return data || { ok: false, error: 'Google Apps Script не вернул корректный ответ' };
+    }
+
+    const res = await fetch(resolveApiUrl('api/telegram/send'), {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
@@ -222,7 +351,8 @@ export async function sendTelegramMessage(
         parseMode: 'HTML'
       })
     });
-    return await res.json();
+    const data = await safeReadJson(res);
+    return data || { ok: false, error: `Сервер вернул некорректный ответ (HTTP ${res.status})` };
   } catch (err: any) {
     return { ok: false, error: err?.message || 'Ошибка сети при отправке в Telegram' };
   }

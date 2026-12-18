@@ -26,6 +26,7 @@ import {
   evaluateUpcomingVacationsForTelegram,
   fetchTelegramStatus,
   fetchTelegramUpdates,
+  isAppsScriptBackend,
   isValidTelegramId,
   processUpcomingTelegramReminders,
   resetTelegramBotToken,
@@ -88,7 +89,7 @@ export const TelegramSettings = () => {
     setLoadingStatus(true);
     const st = await fetchTelegramStatus();
     setBotStatus(st);
-    if (!st.configured || st.botError) {
+    if (!st.backendUnavailable && (!st.configured || st.botError)) {
       setShowTokenEditor(true);
     }
     setLoadingStatus(false);
@@ -222,6 +223,11 @@ export const TelegramSettings = () => {
         );
         return;
       }
+      if (resp.sessionToken) {
+        setServerSessionToken?.(resp.sessionToken);
+      }
+      setAdminConfirmPassword('');
+      setNeedsPasswordConfirm(false);
       setRecentChats([]);
       await loadStatus();
       logAction(
@@ -541,7 +547,22 @@ export const TelegramSettings = () => {
                   <AlertTriangle className="w-5 h-5 text-amber-600 mt-0.5 shrink-0" />
                 )}
                 <div className="text-xs space-y-1">
-                  {botStatus?.configured && !botStatus?.botError ? (
+                  {botStatus?.backendUnavailable ? (
+                    <>
+                      <div className="font-bold text-sm">Серверная часть Telegram не запущена на этом домене</div>
+                      {isAppsScriptBackend() ? (
+                        <p className="leading-relaxed">
+                          Указан адрес Google Apps Script, но он не отвечает корректным JSON. Откройте ваш скрипт в <b>script.google.com</b> → <b>Начать развёртывание</b> → <b>Управление развёртываниями</b> и убедитесь, что в пункте <b>«У кого есть доступ»</b> выбрано <b>«Все» (Anyone)</b>, а в <code>VITE_API_BASE_URL</code> указан URL, заканчивающийся на <code>/exec</code>.
+                        </p>
+                      ) : (
+                        <>
+                          <p className="leading-relaxed">
+                            Сейчас открыта статическая версия (например, GitHub Pages), где серверный код не выполняется. Чтобы не раскрывать токен бота в браузере, подключите бесплатный прокси через <b>Google Apps Script</b> (или Node-сервер) и укажите его адрес в переменной GitHub <code>VITE_API_BASE_URL</code>.
+                          </p>
+                        </>
+                      )}
+                    </>
+                  ) : botStatus?.configured && !botStatus?.botError ? (
                     <>
                       <div className="font-bold text-sm">
                         Бот подключен: {botStatus.bot?.username ? `@${botStatus.bot.username}` : 'Активен'}
@@ -549,9 +570,11 @@ export const TelegramSettings = () => {
                       </div>
                       <p className="opacity-90">
                         Активный токен: <code className="font-mono">{botStatus.maskedToken || '••••••'}</code> (
-                        {botStatus.source === 'panel'
-                          ? 'задан в админ-панели'
-                          : 'из переменной окружения TELEGRAM_BOT_TOKEN'}
+                        {botStatus.source === 'apps_script'
+                          ? 'сохранён в Google Apps Script'
+                          : botStatus.source === 'panel'
+                            ? 'задан в админ-панели'
+                            : 'из переменной окружения TELEGRAM_BOT_TOKEN'}
                         ).
                       </p>
                     </>
@@ -564,7 +587,7 @@ export const TelegramSettings = () => {
                     <>
                       <div className="font-bold text-sm">Telegram-бот пока не подключен</div>
                       <p className="leading-relaxed">
-                        Создайте бота через <b>@BotFather</b> в Telegram, скопируйте токен и вставьте его в форму ниже (или задайте <code>TELEGRAM_BOT_TOKEN</code> в <b>Settings → Secrets</b>).
+                        Создайте бота через <b>@BotFather</b> в Telegram, скопируйте токен и вставьте его в форму ниже{isAppsScriptBackend() ? '.' : ' (или задайте TELEGRAM_BOT_TOKEN в Settings → Secrets).'}
                       </p>
                     </>
                   )}
@@ -572,14 +595,16 @@ export const TelegramSettings = () => {
               </div>
 
               <div className="flex items-center gap-2 flex-wrap">
-                <button
-                  type="button"
-                  onClick={() => setShowTokenEditor((p) => !p)}
-                  className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white border border-current/20 text-xs font-semibold hover:bg-gray-50 transition-colors shrink-0"
-                >
-                  <KeyRound className="w-3.5 h-3.5" />
-                  {showTokenEditor ? 'Скрыть токен' : botStatus?.configured ? 'Сменить токен' : 'Указать токен'}
-                </button>
+                {!botStatus?.backendUnavailable && (
+                  <button
+                    type="button"
+                    onClick={() => setShowTokenEditor((p) => !p)}
+                    className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white border border-current/20 text-xs font-semibold hover:bg-gray-50 transition-colors shrink-0"
+                  >
+                    <KeyRound className="w-3.5 h-3.5" />
+                    {showTokenEditor ? 'Скрыть токен' : botStatus?.configured ? 'Сменить токен' : 'Указать токен'}
+                  </button>
+                )}
                 <button
                   type="button"
                   onClick={loadStatus}
@@ -602,16 +627,16 @@ export const TelegramSettings = () => {
                     <KeyRound className="w-4 h-4 text-sky-600" />
                     {botStatus?.configured ? 'Заменить токен Telegram-бота' : 'Подключить Telegram-бота по токену'}
                   </div>
-                  {botStatus?.source === 'panel' && (
+                  {(botStatus?.source === 'panel' || botStatus?.source === 'apps_script') && (
                     <button
                       type="button"
-                      onClick={() => handleResetBotToken('revert_env')}
+                      onClick={() => handleResetBotToken(botStatus?.source === 'apps_script' ? 'clear_all' : 'revert_env')}
                       disabled={isUpdatingToken}
                       className="inline-flex items-center gap-1 text-xs font-semibold text-gray-600 hover:text-red-600 transition-colors disabled:opacity-50"
-                      title="Сбросить токен, введённый в админке"
+                      title="Сбросить сохранённый токен"
                     >
                       <RotateCcw className="w-3.5 h-3.5" />
-                      Сбросить токен панели
+                      {botStatus?.source === 'apps_script' ? 'Отключить токен' : 'Сбросить токен панели'}
                     </button>
                   )}
                 </div>
@@ -669,7 +694,9 @@ export const TelegramSettings = () => {
                 </div>
 
                 <p className="text-[11px] text-gray-500 leading-relaxed">
-                  Токен проверяется сервером через Telegram API и хранится только в оперативной памяти сервера (в браузер не возвращается). После перезапуска сервера по умолчанию снова берётся переменная окружения <code>TELEGRAM_BOT_TOKEN</code> из <b>Settings → Secrets</b>.
+                  {isAppsScriptBackend()
+                    ? 'Токен проверяется через Telegram API и сохраняется в защищённых свойствах вашего Google Apps Script (в браузер не возвращается и не сбрасывается после перезагрузки).'
+                    : 'Токен проверяется сервером через Telegram API и хранится только в оперативной памяти сервера (в браузер не возвращается). После перезапуска сервера по умолчанию снова берётся переменная окружения TELEGRAM_BOT_TOKEN из Settings → Secrets.'}
                 </p>
               </form>
             )}
