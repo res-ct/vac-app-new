@@ -27,10 +27,12 @@ import {
   fetchTelegramStatus,
   fetchTelegramUpdates,
   isAppsScriptBackend,
+  isValidAppsScriptUrl,
   isValidTelegramId,
   processUpcomingTelegramReminders,
   resetTelegramBotToken,
   sendTelegramMessage,
+  setRuntimeAppsScriptUrl,
   updateTelegramBotToken
 } from '../lib/telegram';
 import { formatShortName, parseDateLocalObj } from '../lib/utils';
@@ -79,9 +81,17 @@ export const TelegramSettings = () => {
   const [needsPasswordConfirm, setNeedsPasswordConfirm] = useState(false);
   const [isUpdatingToken, setIsUpdatingToken] = useState(false);
 
+  // Google Apps Script proxy URL editor state
+  const [showProxyEditor, setShowProxyEditor] = useState(false);
+  const [appsScriptUrlInput, setAppsScriptUrlInput] = useState('');
+  const [isConnectingProxy, setIsConnectingProxy] = useState(false);
+
   useEffect(() => {
     if (telegramSettings) {
       setSettings({ ...DEFAULT_TELEGRAM_SETTINGS, ...telegramSettings });
+      if (telegramSettings.appsScriptUrl) {
+        setAppsScriptUrlInput(telegramSettings.appsScriptUrl);
+      }
     }
   }, [telegramSettings]);
 
@@ -89,7 +99,9 @@ export const TelegramSettings = () => {
     setLoadingStatus(true);
     const st = await fetchTelegramStatus();
     setBotStatus(st);
-    if (!st.backendUnavailable && (!st.configured || st.botError)) {
+    if (st.backendUnavailable) {
+      setShowProxyEditor(true);
+    } else if (!st.configured || st.botError) {
       setShowTokenEditor(true);
     }
     setLoadingStatus(false);
@@ -97,7 +109,90 @@ export const TelegramSettings = () => {
 
   useEffect(() => {
     loadStatus();
-  }, []);
+  }, [telegramSettings?.appsScriptUrl]);
+
+  const handleConnectAppsScript = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const trimmed = appsScriptUrlInput.trim();
+    if (!isValidAppsScriptUrl(trimmed)) {
+      window.dispatchEvent(
+        new CustomEvent('app-toast', {
+          detail: {
+            title: 'Некорректная ссылка',
+            message: 'Укажите URL вида https://script.google.com/macros/s/.../exec из окна развёртывания Google Apps Script.',
+            type: 'error'
+          }
+        })
+      );
+      return;
+    }
+
+    setIsConnectingProxy(true);
+    try {
+      const st = await fetchTelegramStatus(trimmed);
+      if (st.backendUnavailable) {
+        window.dispatchEvent(
+          new CustomEvent('app-toast', {
+            detail: {
+              title: 'Скрипт не отвечает',
+              message: 'Проверьте URL (/exec) и убедитесь, что при развёртывании в пункте «У кого есть доступ» выбрано «Все (Anyone)».',
+              type: 'error'
+            }
+          })
+        );
+        return;
+      }
+
+      setRuntimeAppsScriptUrl(trimmed);
+      const nextSettings = { ...settings, appsScriptUrl: trimmed };
+      setSettings(nextSettings);
+      await updateTelegramSettings(nextSettings);
+      setBotStatus(st);
+      setShowProxyEditor(false);
+      if (!st.configured || st.botError) {
+        setShowTokenEditor(true);
+      }
+
+      logAction('UPDATE_TELEGRAM_PROXY', 'Подключён прокси Google Apps Script для Telegram-бота');
+      window.dispatchEvent(
+        new CustomEvent('app-toast', {
+          detail: {
+            title: 'Скрипт подключён',
+            message: st.configured
+              ? `Бот @${st.bot?.username || 'активен'} готов к работе.`
+              : 'Теперь введите токен вашего Telegram-бота ниже и нажмите «Проверить и сохранить».',
+            type: 'success'
+          }
+        })
+      );
+    } finally {
+      setIsConnectingProxy(false);
+    }
+  };
+
+  const handleDisconnectAppsScript = async () => {
+    setIsConnectingProxy(true);
+    try {
+      setRuntimeAppsScriptUrl('');
+      setAppsScriptUrlInput('');
+      const nextSettings = { ...settings, appsScriptUrl: '' };
+      setSettings(nextSettings);
+      await updateTelegramSettings(nextSettings);
+      setShowProxyEditor(false);
+      await loadStatus();
+      window.dispatchEvent(
+        new CustomEvent('app-toast', {
+          detail: {
+            title: 'URL скрипта удалён',
+            message: 'Привязка Google Apps Script отключена.',
+            type: 'self'
+          }
+        })
+      );
+    } finally {
+      setIsConnectingProxy(false);
+    }
+  };
 
   const hasAuthProof = Boolean(serverSessionToken || auth.currentUser);
 
@@ -605,6 +700,16 @@ export const TelegramSettings = () => {
                     {showTokenEditor ? 'Скрыть токен' : botStatus?.configured ? 'Сменить токен' : 'Указать токен'}
                   </button>
                 )}
+                {(botStatus?.backendUnavailable || isAppsScriptBackend() || Boolean(settings.appsScriptUrl)) && (
+                  <button
+                    type="button"
+                    onClick={() => setShowProxyEditor((p) => !p)}
+                    className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white border border-current/20 text-xs font-semibold hover:bg-gray-50 transition-colors shrink-0"
+                  >
+                    <Link2 className="w-3.5 h-3.5" />
+                    {showProxyEditor ? 'Скрыть URL скрипта' : 'URL Google-скрипта'}
+                  </button>
+                )}
                 <button
                   type="button"
                   onClick={loadStatus}
@@ -616,6 +721,57 @@ export const TelegramSettings = () => {
                 </button>
               </div>
             </div>
+
+            {showProxyEditor && (
+              <form
+                onSubmit={handleConnectAppsScript}
+                className="bg-white rounded-lg border border-gray-200 p-4 text-gray-800 space-y-3"
+              >
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="text-xs font-bold text-gray-800 flex items-center gap-1.5">
+                    <Link2 className="w-4 h-4 text-sky-600" />
+                    Подключить прокси через Google Apps Script
+                  </div>
+                  {Boolean(settings.appsScriptUrl) && (
+                    <button
+                      type="button"
+                      onClick={handleDisconnectAppsScript}
+                      disabled={isConnectingProxy}
+                      className="inline-flex items-center gap-1 text-xs font-semibold text-gray-600 hover:text-red-600 transition-colors disabled:opacity-50"
+                    >
+                      <RotateCcw className="w-3.5 h-3.5" />
+                      Отключить скрипт
+                    </button>
+                  )}
+                </div>
+
+                <div className="flex flex-col sm:flex-row gap-2 items-stretch sm:items-end">
+                  <div className="flex-1">
+                    <label className="block text-[11px] font-medium text-gray-600 mb-1">
+                      URL веб-приложения Google Apps Script (заканчивается на /exec)
+                    </label>
+                    <input
+                      type="url"
+                      value={appsScriptUrlInput}
+                      onChange={(e) => setAppsScriptUrlInput(e.target.value)}
+                      placeholder="https://script.google.com/macros/s/AKfycb.../exec"
+                      className="w-full px-3 py-2 border border-gray-300 rounded-lg text-xs font-mono outline-none focus:border-sky-500"
+                    />
+                  </div>
+                  <button
+                    type="submit"
+                    disabled={isConnectingProxy || !appsScriptUrlInput.trim()}
+                    className="py-2 px-4 rounded-lg bg-sky-600 hover:bg-sky-700 text-white text-xs font-semibold transition-colors disabled:opacity-50 shrink-0"
+                  >
+                    {isConnectingProxy ? 'Проверка...' : 'Подключить скрипт'}
+                  </button>
+                </div>
+
+                <p className="text-[11px] text-gray-500 leading-relaxed">
+                  Вставьте URL, полученный в <b>script.google.com</b> при публикации веб-приложения (доступ: <b>«Все» / Anyone</b>). После подключения сразу откроется форма для ввода токена бота.
+                </p>
+              </form>
+            )}
 
             {showTokenEditor && (
               <form
