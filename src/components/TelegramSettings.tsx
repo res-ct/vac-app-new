@@ -13,7 +13,12 @@ import {
   KeyRound,
   Eye,
   EyeOff,
-  RotateCcw
+  RotateCcw,
+  Clock,
+  Megaphone,
+  Trash2,
+  ChevronDown,
+  ChevronUp
 } from 'lucide-react';
 import { doc, updateDoc } from 'firebase/firestore';
 import { db, auth, appId } from '../firebase';
@@ -30,9 +35,12 @@ import {
   isValidAppsScriptUrl,
   isValidTelegramId,
   processUpcomingTelegramReminders,
+  removeTelegramDailyTrigger,
   resetTelegramBotToken,
+  runTelegramDailyNow,
   sendTelegramMessage,
   setRuntimeAppsScriptUrl,
+  setupTelegramDailyTrigger,
   updateTelegramBotToken
 } from '../lib/telegram';
 import { formatShortName, parseDateLocalObj } from '../lib/utils';
@@ -44,6 +52,26 @@ const REMINDER_DAY_OPTIONS = [
   { value: 1, label: 'За 1 день (завтра)' },
   { value: 0, label: 'В день начала' }
 ];
+
+const TIMEZONE_OPTIONS = [
+  { value: 'Europe/Kaliningrad', label: 'Калининград (UTC+2)' },
+  { value: 'Europe/Moscow', label: 'Москва (UTC+3)' },
+  { value: 'Europe/Samara', label: 'Самара (UTC+4)' },
+  { value: 'Asia/Yekaterinburg', label: 'Екатеринбург (UTC+5)' },
+  { value: 'Asia/Omsk', label: 'Омск (UTC+6)' },
+  { value: 'Asia/Krasnoyarsk', label: 'Красноярск (UTC+7)' },
+  { value: 'Asia/Irkutsk', label: 'Иркутск (UTC+8)' },
+  { value: 'Asia/Yakutsk', label: 'Якутск (UTC+9)' },
+  { value: 'Asia/Vladivostok', label: 'Владивосток (UTC+10)' },
+  { value: 'Asia/Magadan', label: 'Магадан (UTC+11)' },
+  { value: 'Asia/Kamchatka', label: 'Камчатка (UTC+12)' },
+  { value: 'UTC', label: 'UTC (UTC+0)' }
+];
+
+const HOUR_OPTIONS = Array.from({ length: 24 }, (_, i) => ({
+  value: i,
+  label: `${String(i).padStart(2, '0')}:00`
+}));
 
 export const TelegramSettings = () => {
   const {
@@ -85,6 +113,11 @@ export const TelegramSettings = () => {
   const [showProxyEditor, setShowProxyEditor] = useState(false);
   const [appsScriptUrlInput, setAppsScriptUrlInput] = useState('');
   const [isConnectingProxy, setIsConnectingProxy] = useState(false);
+
+  // Daily background trigger state
+  const [isManagingTrigger, setIsManagingTrigger] = useState(false);
+  const [isRunningDailyGas, setIsRunningDailyGas] = useState(false);
+  const [showTriggerGuide, setShowTriggerGuide] = useState(false);
 
   useEffect(() => {
     if (telegramSettings) {
@@ -373,6 +406,170 @@ export const TelegramSettings = () => {
     [vacations, users, holidays, settings]
   );
 
+  const getFirebaseIdTokenIfNeeded = async (): Promise<string | undefined> => {
+    if (!serverSessionToken && auth.currentUser) {
+      try {
+        return await auth.currentUser.getIdToken();
+      } catch {
+        return undefined;
+      }
+    }
+    return undefined;
+  };
+
+  const handleSetupDailyTrigger = async () => {
+    setIsManagingTrigger(true);
+    try {
+      const hour = Number.isFinite(Number(settings.scheduleHour)) ? Number(settings.scheduleHour) : 9;
+      const timezone = settings.scheduleTimezone || 'Europe/Moscow';
+      const firebaseIdToken = await getFirebaseIdTokenIfNeeded();
+
+      const resp = await setupTelegramDailyTrigger({
+        hour,
+        timezone,
+        sessionToken: serverSessionToken,
+        firebaseIdToken,
+        authUserId: currentUser?.id,
+        authPassword: adminConfirmPassword || undefined
+      });
+
+      if (!resp.ok) {
+        if (resp.requiresAuth) {
+          setNeedsPasswordConfirm(true);
+        }
+        window.dispatchEvent(
+          new CustomEvent('app-toast', {
+            detail: {
+              title: 'Не удалось включить расписание',
+              message: resp.error || 'Проверьте настройки Google Apps Script.',
+              type: 'error'
+            }
+          })
+        );
+        return;
+      }
+
+      if (resp.sessionToken) setServerSessionToken?.(resp.sessionToken);
+      setAdminConfirmPassword('');
+      setNeedsPasswordConfirm(false);
+
+      const nextSettings = { ...settings, scheduleHour: hour, scheduleTimezone: timezone };
+      setSettings(nextSettings);
+      await updateTelegramSettings(nextSettings);
+
+      setBotStatus((prev) => (prev ? { ...prev, trigger: resp.trigger } : prev));
+      logAction(
+        'UPDATE_TELEGRAM_TRIGGER',
+        `Включена ежедневная фоновая рассылка Telegram в ${String(hour).padStart(2, '0')}:00 (${timezone})`
+      );
+      window.dispatchEvent(
+        new CustomEvent('app-toast', {
+          detail: {
+            title: 'Расписание включено',
+            message: `Google Apps Script будет проверять отпуска каждый день в ${String(hour).padStart(2, '0')}:00 (${timezone}).`,
+            type: 'success'
+          }
+        })
+      );
+    } finally {
+      setIsManagingTrigger(false);
+    }
+  };
+
+  const handleRemoveDailyTrigger = async () => {
+    setIsManagingTrigger(true);
+    try {
+      const firebaseIdToken = await getFirebaseIdTokenIfNeeded();
+      const resp = await removeTelegramDailyTrigger({
+        sessionToken: serverSessionToken,
+        firebaseIdToken,
+        authUserId: currentUser?.id,
+        authPassword: adminConfirmPassword || undefined
+      });
+
+      if (!resp.ok) {
+        if (resp.requiresAuth) {
+          setNeedsPasswordConfirm(true);
+        }
+        window.dispatchEvent(
+          new CustomEvent('app-toast', {
+            detail: {
+              title: 'Не удалось отключить расписание',
+              message: resp.error || 'Проверьте права доступа.',
+              type: 'error'
+            }
+          })
+        );
+        return;
+      }
+
+      if (resp.sessionToken) setServerSessionToken?.(resp.sessionToken);
+      setAdminConfirmPassword('');
+      setNeedsPasswordConfirm(false);
+      setBotStatus((prev) => (prev ? { ...prev, trigger: resp.trigger } : prev));
+      logAction('REMOVE_TELEGRAM_TRIGGER', 'Отключена ежедневная фоновая рассылка Telegram');
+      window.dispatchEvent(
+        new CustomEvent('app-toast', {
+          detail: {
+            title: 'Расписание отключено',
+            message: 'Ежедневный триггер Google Apps Script удалён.',
+            type: 'self'
+          }
+        })
+      );
+    } finally {
+      setIsManagingTrigger(false);
+    }
+  };
+
+  const handleRunDailyOnGas = async () => {
+    setIsRunningDailyGas(true);
+    try {
+      const firebaseIdToken = await getFirebaseIdTokenIfNeeded();
+      const resp = await runTelegramDailyNow({
+        sessionToken: serverSessionToken,
+        firebaseIdToken,
+        authUserId: currentUser?.id,
+        authPassword: adminConfirmPassword || undefined
+      });
+
+      if (!resp.ok) {
+        if (resp.requiresAuth) {
+          setNeedsPasswordConfirm(true);
+        }
+        window.dispatchEvent(
+          new CustomEvent('app-toast', {
+            detail: {
+              title: 'Ошибка фоновой проверки',
+              message: resp.error || 'Не удалось запустить проверку на сервере.',
+              type: 'error'
+            }
+          })
+        );
+        return;
+      }
+
+      if (resp.sessionToken) setServerSessionToken?.(resp.sessionToken);
+      if (resp.trigger) {
+        setBotStatus((prev) => (prev ? { ...prev, trigger: resp.trigger } : prev));
+      }
+      setAdminConfirmPassword('');
+      setNeedsPasswordConfirm(false);
+
+      window.dispatchEvent(
+        new CustomEvent('app-toast', {
+          detail: {
+            title: 'Фоновая проверка выполнена',
+            message: resp.summary || `Отправлено сообщений: ${resp.sentMessages || 0}.`,
+            type: (resp.sentMessages || 0) > 0 ? 'success' : 'self'
+          }
+        })
+      );
+    } finally {
+      setIsRunningDailyGas(false);
+    }
+  };
+
   const toggleDayOption = (dayVal: number) => {
     setSettings((prev) => {
       const current = Array.isArray(prev.reminderDaysBefore) ? prev.reminderDaysBefore : [];
@@ -381,6 +578,18 @@ export const TelegramSettings = () => {
       return {
         ...prev,
         reminderDaysBefore: next.sort((a, b) => b - a)
+      };
+    });
+  };
+
+  const toggleTeamDayOption = (dayVal: number) => {
+    setSettings((prev) => {
+      const current = Array.isArray(prev.teamGroupDaysBefore) ? prev.teamGroupDaysBefore : [7];
+      const exists = current.includes(dayVal);
+      const next = exists ? current.filter((d) => d !== dayVal) : [...current, dayVal];
+      return {
+        ...prev,
+        teamGroupDaysBefore: next.sort((a, b) => b - a)
       };
     });
   };
@@ -399,11 +608,25 @@ export const TelegramSettings = () => {
       return;
     }
 
+    if ((settings.teamGroupChatId || '').trim() && !isValidTelegramId(settings.teamGroupChatId)) {
+      window.dispatchEvent(
+        new CustomEvent('app-toast', {
+          detail: {
+            title: 'Некорректный ID группы команды',
+            message: 'Укажите числовой Chat ID группы команды (например, -1001234567890).',
+            type: 'error'
+          }
+        })
+      );
+      return;
+    }
+
     setIsSaving(true);
     try {
       await updateTelegramSettings({
         ...settings,
-        hrChatId: settings.hrChatId.trim()
+        hrChatId: settings.hrChatId.trim(),
+        teamGroupChatId: (settings.teamGroupChatId || '').trim()
       });
       logAction('UPDATE_TELEGRAM_SETTINGS', 'Обновлены настройки Telegram-бота и уведомлений');
       window.dispatchEvent(
@@ -535,17 +758,27 @@ export const TelegramSettings = () => {
         users,
         holidays,
         settings,
-        onMarkSent: async (vac, milestonesToMark) => {
+        onMarkSent: async (vac, personalMilestones, teamMilestones) => {
           if (!vac._docId) return;
-          const prevMap = vac.telegramNotified || {};
-          const nextMap: Record<string, number> = { ...prevMap };
           const now = Date.now();
-          milestonesToMark.forEach((m) => {
-            nextMap[String(m)] = now;
-          });
-          await updateDoc(doc(db, 'artifacts', appId, 'public', 'data', 'vacations', vac._docId), {
-            telegramNotified: nextMap
-          });
+          const patch: Record<string, any> = {};
+          if (personalMilestones.length > 0) {
+            const nextMap: Record<string, number> = { ...(vac.telegramNotified || {}) };
+            personalMilestones.forEach((m) => {
+              nextMap[String(m)] = now;
+            });
+            patch.telegramNotified = nextMap;
+          }
+          if (teamMilestones.length > 0) {
+            const nextTeamMap: Record<string, number> = { ...(vac.telegramTeamNotified || {}) };
+            teamMilestones.forEach((m) => {
+              nextTeamMap[String(m)] = now;
+            });
+            patch.telegramTeamNotified = nextTeamMap;
+          }
+          if (Object.keys(patch).length > 0) {
+            await updateDoc(doc(db, 'artifacts', appId, 'public', 'data', 'vacations', vac._docId), patch);
+          }
         }
       });
 
@@ -858,6 +1091,180 @@ export const TelegramSettings = () => {
             )}
           </div>
 
+          {/* Daily Scheduled Trigger (Google Apps Script) */}
+          <div className="border border-gray-200 rounded-xl p-4 space-y-4 bg-slate-50/50">
+            <div className="flex flex-wrap items-start justify-between gap-3">
+              <div className="flex items-start gap-2.5">
+                <div
+                  className={`w-8 h-8 rounded-lg flex items-center justify-center shrink-0 ${
+                    botStatus?.trigger?.installed
+                      ? 'bg-emerald-100 text-emerald-700'
+                      : 'bg-slate-200 text-slate-600'
+                  }`}
+                >
+                  <Clock className="w-4 h-4" />
+                </div>
+                <div>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <h4 className="font-bold text-sm text-gray-800">
+                      Ежедневная фоновая рассылка (по расписанию)
+                    </h4>
+                    <span
+                      className={`px-2 py-0.5 rounded-md text-[11px] font-semibold ${
+                        botStatus?.trigger?.installed
+                          ? 'bg-emerald-100 text-emerald-700'
+                          : 'bg-gray-200 text-gray-600'
+                      }`}
+                    >
+                      {botStatus?.trigger?.installed
+                        ? `Активно · ${String(botStatus.trigger.hour ?? settings.scheduleHour ?? 9).padStart(2, '0')}:00`
+                        : 'Не настроено'}
+                    </span>
+                  </div>
+                  <p className="text-xs text-gray-500 mt-0.5 leading-relaxed">
+                    {isAppsScriptBackend()
+                      ? 'Google Apps Script будет сам проверять отпуска раз в день и рассылать уведомления, даже если никто не открывал сайт.'
+                      : 'Для круглосуточной отправки без открытия сайта подключите прокси Google Apps Script (файл google-apps-script/Code.gs). Пока он не подключён, напоминания отправляются при входе руководителя или админа.'}
+                  </p>
+                </div>
+              </div>
+
+              <button
+                type="button"
+                onClick={() => setShowTriggerGuide((p) => !p)}
+                className="inline-flex items-center gap-1 text-xs font-semibold text-sky-700 hover:text-sky-800 shrink-0"
+              >
+                {showTriggerGuide ? 'Скрыть инструкцию' : 'Как настроить'}
+                {showTriggerGuide ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
+              </button>
+            </div>
+
+            {showTriggerGuide && (
+              <ol className="text-xs text-gray-600 bg-white border border-gray-200 rounded-lg p-3.5 space-y-1.5 list-decimal list-inside leading-relaxed">
+                <li>
+                  Откройте ваш скрипт в <b>script.google.com</b> и замените код на актуальный из{' '}
+                  <code className="bg-gray-100 px-1 rounded">google-apps-script/Code.gs</code>.
+                </li>
+                <li>
+                  Нажмите <b>Начать развёртывание</b> → <b>Новое развёртывание</b> (или обновите версию текущего веб-приложения с доступом <b>«Все / Anyone»</b>) и подтвердите разрешения Google.
+                </li>
+                <li>
+                  Выберите удобное время и часовой пояс ниже, затем нажмите <b>«Включить расписание»</b>.
+                </li>
+                <li>
+                  Убедитесь, что включена галочка <b>«Включить автоматическую отправку»</b> и нажата кнопка <b>«Сохранить»</b>.
+                </li>
+              </ol>
+            )}
+
+            {isAppsScriptBackend() && (
+              <div className="space-y-3">
+                <div className="flex flex-wrap items-end gap-3">
+                  <div className="w-32">
+                    <label className="block text-[11px] font-medium text-gray-600 mb-1">Время отправки</label>
+                    <select
+                      value={settings.scheduleHour ?? 9}
+                      onChange={(e) => setSettings((s) => ({ ...s, scheduleHour: Number(e.target.value) }))}
+                      className="w-full px-3 py-2 border border-gray-300 rounded-lg text-xs bg-white outline-none focus:border-sky-500"
+                    >
+                      {HOUR_OPTIONS.map((h) => (
+                        <option key={h.value} value={h.value}>
+                          {h.label}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+
+                  <div className="flex-1 min-w-[190px]">
+                    <label className="block text-[11px] font-medium text-gray-600 mb-1">Часовой пояс</label>
+                    <select
+                      value={settings.scheduleTimezone || 'Europe/Moscow'}
+                      onChange={(e) => setSettings((s) => ({ ...s, scheduleTimezone: e.target.value }))}
+                      className="w-full px-3 py-2 border border-gray-300 rounded-lg text-xs bg-white outline-none focus:border-sky-500"
+                    >
+                      {TIMEZONE_OPTIONS.map((tz) => (
+                        <option key={tz.value} value={tz.value}>
+                          {tz.label}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+
+                  {(needsPasswordConfirm || !hasAuthProof) && !showTokenEditor && (
+                    <div className="min-w-[180px] flex-1">
+                      <label className="block text-[11px] font-medium text-gray-600 mb-1">
+                        Пароль ({currentUser?.role === 'ceo' ? 'СЕО' : 'администратора'})
+                      </label>
+                      <input
+                        type="password"
+                        value={adminConfirmPassword}
+                        onChange={(e) => setAdminConfirmPassword(e.target.value)}
+                        placeholder="Для подтверждения"
+                        className="w-full px-3 py-2 border border-gray-300 rounded-lg text-xs bg-white outline-none focus:border-sky-500"
+                      />
+                    </div>
+                  )}
+
+                  <div className="flex flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={handleSetupDailyTrigger}
+                      disabled={isManagingTrigger || !botStatus?.configured}
+                      className="px-4 py-2 rounded-lg bg-sky-600 hover:bg-sky-700 text-white text-xs font-semibold transition-colors disabled:opacity-50"
+                    >
+                      {isManagingTrigger
+                        ? 'Сохранение...'
+                        : botStatus?.trigger?.installed
+                          ? 'Обновить время'
+                          : 'Включить расписание'}
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={handleRunDailyOnGas}
+                      disabled={isRunningDailyGas || !botStatus?.configured}
+                      className="px-3.5 py-2 rounded-lg bg-white hover:bg-gray-50 text-gray-700 border border-gray-300 text-xs font-semibold transition-colors disabled:opacity-50"
+                      title="Запустить ту же функцию, что срабатывает по утрам в Google Apps Script"
+                    >
+                      {isRunningDailyGas ? 'Проверка...' : 'Запустить проверку'}
+                    </button>
+
+                    {botStatus?.trigger?.installed && (
+                      <button
+                        type="button"
+                        onClick={handleRemoveDailyTrigger}
+                        disabled={isManagingTrigger}
+                        className="inline-flex items-center gap-1 px-3 py-2 rounded-lg bg-white hover:bg-red-50 text-red-600 border border-red-200 text-xs font-semibold transition-colors disabled:opacity-50"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                        Отключить
+                      </button>
+                    )}
+                  </div>
+                </div>
+
+                {(botStatus?.trigger?.lastRunAt || botStatus?.trigger?.error) && (
+                  <div className="text-[11px] text-gray-600 bg-white border border-gray-200 rounded-lg px-3 py-2 flex flex-wrap items-center justify-between gap-2">
+                    {botStatus?.trigger?.lastRunAt ? (
+                      <span>
+                        Последний запуск:{' '}
+                        <b>
+                          {new Date(botStatus.trigger.lastRunAt).toLocaleString('ru-RU')}
+                        </b>
+                        {botStatus.trigger.lastRunSummary ? ` — ${botStatus.trigger.lastRunSummary}` : ''}
+                      </span>
+                    ) : (
+                      <span>Ещё не было автоматических запусков.</span>
+                    )}
+                    {botStatus?.trigger?.error && (
+                      <span className="text-amber-700 font-medium">{botStatus.trigger.error}</span>
+                    )}
+                  </div>
+                )}
+              </div>
+            )}
+          </div>
+
           {/* Enable Toggle & Timing */}
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
             <div className="border border-gray-200 rounded-xl p-4 space-y-4">
@@ -984,6 +1391,76 @@ export const TelegramSettings = () => {
             </div>
           </div>
 
+          {/* Team Group Announcement Settings */}
+          <div className="border border-sky-200/80 bg-sky-50/40 rounded-xl p-4 space-y-4">
+            <div className="flex flex-wrap items-start justify-between gap-3">
+              <label className="flex items-start gap-2.5 cursor-pointer flex-1">
+                <div className="w-8 h-8 rounded-lg bg-sky-100 text-sky-700 flex items-center justify-center shrink-0 mt-0.5">
+                  <Megaphone className="w-4 h-4" />
+                </div>
+                <div>
+                  <div className="font-bold text-sm text-gray-800">
+                    Уведомление в общую группу команды
+                  </div>
+                  <div className="text-xs text-gray-600 mt-0.5">
+                    Бот заранее предупредит команду в общем чате (например: «через 7 дней у сотрудника запланирован отпуск, учтите это в работе»).
+                  </div>
+                </div>
+              </label>
+              <input
+                type="checkbox"
+                checked={Boolean(settings.notifyTeamGroup)}
+                onChange={(e) => setSettings((s) => ({ ...s, notifyTeamGroup: e.target.checked }))}
+                className="w-5 h-5 text-sky-600 rounded border-gray-300 cursor-pointer shrink-0 mt-1"
+              />
+            </div>
+
+            <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 pt-3 border-t border-sky-200/60">
+              <div>
+                <label className="block text-xs font-semibold text-gray-700 mb-1">
+                  Chat ID общей группы команды
+                </label>
+                <input
+                  type="text"
+                  value={settings.teamGroupChatId || ''}
+                  onChange={(e) => setSettings((s) => ({ ...s, teamGroupChatId: e.target.value }))}
+                  placeholder="Например: -1001234567890"
+                  className="w-full px-3 py-2 border border-gray-300 rounded-lg text-xs bg-white outline-none focus:border-sky-500"
+                />
+                <p className="text-[11px] text-gray-500 mt-1">
+                  Добавьте бота в группу команды, напишите там любое сообщение и нажмите <b>«Найти чаты»</b> ниже.
+                </p>
+              </div>
+
+              <div>
+                <div className="text-xs font-semibold text-gray-700 mb-1.5">
+                  За сколько дней предупреждать команду
+                </div>
+                <div className="flex flex-wrap gap-1.5">
+                  {REMINDER_DAY_OPTIONS.map((opt) => {
+                    const active = (Array.isArray(settings.teamGroupDaysBefore) ? settings.teamGroupDaysBefore : [7]).includes(
+                      opt.value
+                    );
+                    return (
+                      <button
+                        key={`team-${opt.value}`}
+                        type="button"
+                        onClick={() => toggleTeamDayOption(opt.value)}
+                        className={`px-2.5 py-1.5 rounded-lg text-xs font-semibold border transition-colors ${
+                          active
+                            ? 'bg-sky-600 text-white border-sky-600'
+                            : 'bg-white text-gray-700 border-gray-200 hover:bg-gray-50'
+                        }`}
+                      >
+                        {opt.label}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            </div>
+          </div>
+
           {/* Message Templates */}
           <div className="border border-gray-200 rounded-xl p-4 space-y-4">
             <div className="flex flex-wrap items-center justify-between gap-2">
@@ -998,7 +1475,7 @@ export const TelegramSettings = () => {
               </div>
             </div>
 
-            <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
+            <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
               <div>
                 <label className="block text-xs font-semibold text-gray-700 mb-1">Сотруднику</label>
                 <textarea
@@ -1024,6 +1501,15 @@ export const TelegramSettings = () => {
                   value={settings.replacementTemplate}
                   onChange={(e) => setSettings((s) => ({ ...s, replacementTemplate: e.target.value }))}
                   className="w-full px-3 py-2 border border-gray-300 rounded-lg text-xs outline-none focus:border-blue-500 resize-y"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-semibold text-gray-700 mb-1">Общей группе команды</label>
+                <textarea
+                  rows={5}
+                  value={settings.teamGroupTemplate ?? DEFAULT_TELEGRAM_SETTINGS.teamGroupTemplate}
+                  onChange={(e) => setSettings((s) => ({ ...s, teamGroupTemplate: e.target.value }))}
+                  className="w-full px-3 py-2 border border-gray-300 rounded-lg text-xs outline-none focus:border-sky-500 resize-y"
                 />
               </div>
             </div>
@@ -1115,31 +1601,74 @@ export const TelegramSettings = () => {
                         </div>
                       </div>
 
-                      <div className="flex items-center gap-1.5">
-                        <select
-                          value={bindSelections[chat.chatId] || ''}
-                          onChange={(e) =>
-                            setBindSelections((prev) => ({ ...prev, [chat.chatId]: e.target.value }))
-                          }
-                          className="px-2 py-1 border border-gray-200 rounded text-[11px] bg-white max-w-[150px]"
-                        >
-                          <option value="">Сотрудник...</option>
-                          {users
-                            .filter((u: any) => u.role !== 'admin')
-                            .map((u: any) => (
-                              <option key={u.id} value={u.id.toString()}>
-                                {formatShortName(u.name)}
-                              </option>
-                            ))}
-                        </select>
-                        <button
-                          type="button"
-                          disabled={!bindSelections[chat.chatId]}
-                          onClick={() => handleBindChatToUser(chat.chatId)}
-                          className="px-2.5 py-1 bg-blue-600 hover:bg-blue-700 text-white rounded text-[11px] font-semibold disabled:opacity-40"
-                        >
-                          Привязать
-                        </button>
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        {chat.type === 'group' || chat.type === 'supergroup' || chat.type === 'channel' ? (
+                          <>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setSettings((s) => ({ ...s, teamGroupChatId: chat.chatId, notifyTeamGroup: true }));
+                                window.dispatchEvent(
+                                  new CustomEvent('app-toast', {
+                                    detail: {
+                                      title: 'Группа команды выбрана',
+                                      message: `ID ${chat.chatId} подставлен в поле общей группы. Нажмите «Сохранить».`,
+                                      type: 'success'
+                                    }
+                                  })
+                                );
+                              }}
+                              className="px-2.5 py-1 bg-sky-600 hover:bg-sky-700 text-white rounded text-[11px] font-semibold"
+                            >
+                              В группу команды
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setSettings((s) => ({ ...s, hrChatId: chat.chatId }));
+                                window.dispatchEvent(
+                                  new CustomEvent('app-toast', {
+                                    detail: {
+                                      title: 'HR-чат выбран',
+                                      message: `ID ${chat.chatId} подставлен в поле HR-чата. Нажмите «Сохранить».`,
+                                      type: 'success'
+                                    }
+                                  })
+                                );
+                              }}
+                              className="px-2.5 py-1 bg-gray-100 hover:bg-gray-200 text-gray-700 rounded text-[11px] font-semibold"
+                            >
+                              В HR-чат
+                            </button>
+                          </>
+                        ) : (
+                          <>
+                            <select
+                              value={bindSelections[chat.chatId] || ''}
+                              onChange={(e) =>
+                                setBindSelections((prev) => ({ ...prev, [chat.chatId]: e.target.value }))
+                              }
+                              className="px-2 py-1 border border-gray-200 rounded text-[11px] bg-white max-w-[150px]"
+                            >
+                              <option value="">Сотрудник...</option>
+                              {users
+                                .filter((u: any) => u.role !== 'admin')
+                                .map((u: any) => (
+                                  <option key={u.id} value={u.id.toString()}>
+                                    {formatShortName(u.name)}
+                                  </option>
+                                ))}
+                            </select>
+                            <button
+                              type="button"
+                              disabled={!bindSelections[chat.chatId]}
+                              onClick={() => handleBindChatToUser(chat.chatId)}
+                              className="px-2.5 py-1 bg-blue-600 hover:bg-blue-700 text-white rounded text-[11px] font-semibold disabled:opacity-40"
+                            >
+                              Привязать
+                            </button>
+                          </>
+                        )}
                       </div>
                     </div>
                   );
@@ -1155,7 +1684,10 @@ export const TelegramSettings = () => {
             <div>
               <h4 className="font-bold text-gray-800 text-sm">Ближайшие отпуска по расписанию</h4>
               <p className="text-xs text-gray-500">
-                Попадающие под выбранные интервалы ({settings.reminderDaysBefore.join(', ') || 'нет'} дн.)
+                Личные: {settings.reminderDaysBefore.join(', ') || 'нет'} дн.
+                {settings.notifyTeamGroup
+                  ? ` · Команда: ${(settings.teamGroupDaysBefore || [7]).join(', ') || 'нет'} дн.`
+                  : ''}
               </p>
             </div>
             <span className="px-2.5 py-0.5 rounded-full bg-gray-100 text-gray-700 text-xs font-bold tabular-nums">
@@ -1169,45 +1701,52 @@ export const TelegramSettings = () => {
             </div>
           ) : (
             <div className="divide-y divide-gray-100 border border-gray-200 rounded-lg max-h-72 overflow-y-auto">
-              {upcomingPreview.map((item) => (
-                <div
-                  key={`tg-prev-${item.vacation._docId || item.vacation.id}`}
-                  className="p-3 text-xs flex items-start justify-between gap-3"
-                >
-                  <div className="min-w-0">
-                    <div className="font-semibold text-gray-800">
-                      {formatShortName(item.employee.name)}{' '}
-                      <span className="text-gray-400 font-normal">({item.employee.department})</span>
-                    </div>
-                    <div className="text-[11px] text-gray-600 mt-0.5 tabular-nums">
-                      {parseDateLocalObj(item.vacation.startDate).toLocaleDateString('ru-RU')} —{' '}
-                      {parseDateLocalObj(item.vacation.endDate).toLocaleDateString('ru-RU')} ·{' '}
-                      <b>{item.diffDays === 0 ? 'сегодня' : item.diffDays === 1 ? 'завтра' : `через ${item.diffDays} дн.`}</b>
-                    </div>
-                    <div className="text-[11px] text-gray-500 mt-1">
-                      Получатели:{' '}
-                      {item.recipients.length > 0
-                        ? item.recipients.map((r) => `${r.label} (${r.name})`).join(', ')
-                        : 'нет привязанных Telegram ID'}
-                    </div>
-                  </div>
-                  <span
-                    className={`px-2 py-0.5 rounded-full text-[10px] font-bold shrink-0 ${
-                      item.alreadySent
-                        ? 'bg-emerald-100 text-emerald-700'
-                        : item.recipients.length > 0
-                          ? 'bg-sky-100 text-sky-700'
-                          : 'bg-gray-100 text-gray-500'
-                    }`}
+              {upcomingPreview.map((item) => {
+                const badgeText = item.alreadySent
+                  ? 'Отправлено'
+                  : item.recipients.length > 0
+                    ? item.teamMilestone !== null && !item.teamAlreadySent && item.personalAlreadySent
+                      ? `Команда: ${item.teamMilestone} дн.`
+                      : `Порог ${item.milestone ?? item.teamMilestone} дн.`
+                    : 'Нет ID';
+                return (
+                  <div
+                    key={`tg-prev-${item.vacation._docId || item.vacation.id}`}
+                    className="p-3 text-xs flex items-start justify-between gap-3"
                   >
-                    {item.alreadySent
-                      ? 'Отправлено'
-                      : item.recipients.length > 0
-                        ? `Порог ${item.milestone} дн.`
-                        : 'Нет ID'}
-                  </span>
-                </div>
-              ))}
+                    <div className="min-w-0">
+                      <div className="font-semibold text-gray-800">
+                        {formatShortName(item.employee.name)}{' '}
+                        <span className="text-gray-400 font-normal">({item.employee.department})</span>
+                      </div>
+                      <div className="text-[11px] text-gray-600 mt-0.5 tabular-nums">
+                        {parseDateLocalObj(item.vacation.startDate).toLocaleDateString('ru-RU')} —{' '}
+                        {parseDateLocalObj(item.vacation.endDate).toLocaleDateString('ru-RU')} ·{' '}
+                        <b>{item.diffDays === 0 ? 'сегодня' : item.diffDays === 1 ? 'завтра' : `через ${item.diffDays} дн.`}</b>
+                      </div>
+                      <div className="text-[11px] text-gray-500 mt-1">
+                        Получатели:{' '}
+                        {item.recipients.length > 0
+                          ? item.recipients.map((r) => `${r.label} (${r.name})`).join(', ')
+                          : item.alreadySent
+                            ? 'все уведомления отправлены'
+                            : 'нет привязанных Telegram ID'}
+                      </div>
+                    </div>
+                    <span
+                      className={`px-2 py-0.5 rounded-full text-[10px] font-bold shrink-0 ${
+                        item.alreadySent
+                          ? 'bg-emerald-100 text-emerald-700'
+                          : item.recipients.length > 0
+                            ? 'bg-sky-100 text-sky-700'
+                            : 'bg-gray-100 text-gray-500'
+                      }`}
+                    >
+                      {badgeText}
+                    </span>
+                  </div>
+                );
+              })}
             </div>
           )}
         </div>

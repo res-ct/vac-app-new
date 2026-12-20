@@ -25,6 +25,8 @@ import { UserView } from './components/UserView';
 import { AdminDashboard } from './components/AdminDashboard';
 import { VacationRequestsTab } from './components/VacationRequestsTab';
 import { ManagerAnalyticsPage } from './components/ManagerAnalyticsPage';
+import { TeamStatusBoard } from './components/TeamStatusBoard';
+import { OfflineIndicator } from './components/OfflineIndicator';
 import { Calendar, ClipboardCheck, PieChart, Settings } from 'lucide-react';
 import emailjs from '@emailjs/browser';
 
@@ -141,6 +143,51 @@ export default function App() {
     return initialSession?.showManagerAnalytics ? 'analytics' : 'calendar';
   });
   const [isCeoAdminView, setIsCeoAdminView] = useState<boolean>(() => Boolean(initialSession?.isCeoAdminView));
+
+  const statusUrlParams = useMemo(() => {
+    try {
+      const sp = new URLSearchParams(window.location.search);
+      const hash = (window.location.hash || '').toLowerCase();
+      const view = (sp.get('view') || sp.get('mode') || '').toLowerCase();
+      const active = view === 'status' || view === 'board' || hash === '#status' || hash === '#board';
+      return {
+        active,
+        dept: sp.get('dept') || 'ALL',
+        tv: sp.get('tv') === '1',
+        theme: (sp.get('theme') === 'dark' ? 'dark' : sp.get('theme') === 'light' ? 'light' : undefined) as
+          | 'light'
+          | 'dark'
+          | undefined
+      };
+    } catch {
+      return { active: false, dept: 'ALL', tv: false, theme: undefined };
+    }
+  }, []);
+
+  const [isStatusBoardMode, setIsStatusBoardMode] = useState<boolean>(() => statusUrlParams.active);
+
+  const openStatusBoard = useCallback(() => {
+    try {
+      const url = new URL(window.location.href);
+      url.searchParams.set('view', 'status');
+      window.history.replaceState({}, '', url.toString());
+    } catch {}
+    setIsStatusBoardMode(true);
+  }, []);
+
+  const closeStatusBoard = useCallback(() => {
+    try {
+      const url = new URL(window.location.href);
+      url.searchParams.delete('view');
+      url.searchParams.delete('mode');
+      url.searchParams.delete('dept');
+      url.searchParams.delete('tv');
+      url.searchParams.delete('theme');
+      if (url.hash === '#status' || url.hash === '#board') url.hash = '';
+      window.history.replaceState({}, '', url.toString());
+    } catch {}
+    setIsStatusBoardMode(false);
+  }, []);
 
   const notifiedVacationsRef = useRef<Set<string>>(new Set());
   const telegramInFlightRef = useRef<Set<string>>(new Set());
@@ -380,7 +427,7 @@ export default function App() {
     let cancelled = false;
     const runReminders = async () => {
       const status = await fetchTelegramStatus();
-      if (cancelled || !status.configured || status.botError) return;
+      if (cancelled || !status.configured || status.botError || status.trigger?.installed) return;
 
       await processUpcomingTelegramReminders({
         vacations,
@@ -388,16 +435,27 @@ export default function App() {
         holidays,
         settings: telegramSettings,
         inFlightKeys: telegramInFlightRef.current,
-        onMarkSent: async (vac, milestonesToMark) => {
+        onMarkSent: async (vac, personalMilestones, teamMilestones) => {
           if (!vac._docId) return;
-          const nextMap: Record<string, number> = { ...(vac.telegramNotified || {}) };
           const now = Date.now();
-          milestonesToMark.forEach((m) => {
-            nextMap[String(m)] = now;
-          });
-          await updateDoc(doc(db, 'artifacts', appId, 'public', 'data', 'vacations', vac._docId), {
-            telegramNotified: nextMap
-          });
+          const patch: Record<string, any> = {};
+          if (personalMilestones.length > 0) {
+            const nextMap: Record<string, number> = { ...(vac.telegramNotified || {}) };
+            personalMilestones.forEach((m) => {
+              nextMap[String(m)] = now;
+            });
+            patch.telegramNotified = nextMap;
+          }
+          if (teamMilestones.length > 0) {
+            const nextTeamMap: Record<string, number> = { ...(vac.telegramTeamNotified || {}) };
+            teamMilestones.forEach((m) => {
+              nextTeamMap[String(m)] = now;
+            });
+            patch.telegramTeamNotified = nextTeamMap;
+          }
+          if (Object.keys(patch).length > 0) {
+            await updateDoc(doc(db, 'artifacts', appId, 'public', 'data', 'vacations', vac._docId), patch);
+          }
         }
       });
     };
@@ -604,7 +662,7 @@ export default function App() {
   // Wait for users if a savedUserId exists without cached user object, so LoginScreen doesn't flash
   const waitingForSavedSession = !currentUser && Boolean(initialSession?.userId) && !usersLoaded;
 
-  if (!isReady || waitingForSavedSession) {
+  if (!isReady || (!isStatusBoardMode && waitingForSavedSession)) {
     return (
       <div className="min-h-[540px] flex items-center justify-center bg-gray-50">
         <div className="animate-spin rounded-full h-12 w-12 border-b-2 border-blue-600"></div>
@@ -612,10 +670,25 @@ export default function App() {
     );
   }
 
+  if (isStatusBoardMode) {
+    return (
+      <AppContext.Provider value={loginContextValue}>
+        <TeamStatusBoard
+          onExit={closeStatusBoard}
+          initialDept={statusUrlParams.dept}
+          initialTvMode={statusUrlParams.tv}
+          initialTheme={statusUrlParams.theme}
+        />
+        <OfflineIndicator />
+      </AppContext.Provider>
+    );
+  }
+
   if (!currentUser) {
     return (
       <AppContext.Provider value={loginContextValue}>
         <LoginScreen
+          onOpenStatusBoard={openStatusBoard}
           onLogin={(user: any, serverToken?: string | null) => {
             writeSession({
               userId: user.id.toString(),
@@ -628,6 +701,7 @@ export default function App() {
             setCurrentUser(user);
           }}
         />
+        <OfflineIndicator />
       </AppContext.Provider>
     );
   }
@@ -649,6 +723,7 @@ export default function App() {
             setIsCeoAdminView((prev) => !prev);
             setManagerTab('calendar');
           }}
+          onOpenStatusBoard={openStatusBoard}
         />
         <main className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8">
           {isAdminPanelActive ? (
@@ -754,6 +829,7 @@ export default function App() {
             </>
           )}
         </main>
+        <OfflineIndicator />
       </div>
     </AppContext.Provider>
   );

@@ -1,11 +1,12 @@
 import React, { useState, useMemo } from 'react';
-import { LogIn, User, Calendar, Lock, Search, Settings, X } from 'lucide-react';
+import { LogIn, User, Calendar, Lock, Search, Settings, X, Monitor } from 'lucide-react';
 import { useAppContext } from '../context/AppContext';
 import { auth } from '../firebase';
 import { signInWithPopup, GoogleAuthProvider } from 'firebase/auth';
 import { createServerAuthSession } from '../lib/telegram';
+import { PWAInstallButton } from './PWAInstallButton';
 
-export const LoginScreen = ({ onLogin }: any) => {
+export const LoginScreen = ({ onLogin, onOpenStatusBoard }: any) => {
     const { users, authSettings } = useAppContext();
     const [selectedUser, setSelectedUser] = useState('');
     const [password, setPassword] = useState('');
@@ -216,6 +217,20 @@ export const LoginScreen = ({ onLogin }: any) => {
                         </div>
                     </>
                 )}
+
+                <div className="mt-6 pt-4 border-t border-gray-100 flex flex-wrap items-center justify-center gap-2.5">
+                    {onOpenStatusBoard && (
+                        <button
+                            type="button"
+                            onClick={onOpenStatusBoard}
+                            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-gray-200 bg-gray-50 hover:bg-gray-100 text-xs font-semibold text-gray-700 transition-colors"
+                        >
+                            <Monitor className="w-3.5 h-3.5 text-sky-600" />
+                            Статус команды
+                        </button>
+                    )}
+                    <PWAInstallButton />
+                </div>
             </div>
         </div>
     );

@@ -7,8 +7,14 @@ export interface TelegramSettings {
   notifyManager: boolean;
   notifyReplacement: boolean;
   hrChatId: string;
+  notifyTeamGroup: boolean;
+  teamGroupChatId: string;
+  teamGroupDaysBefore: number[];
+  teamGroupTemplate: string;
   notifyOnSubmit: boolean;
   notifyOnDecision: boolean;
+  scheduleHour: number;
+  scheduleTimezone: string;
   employeeTemplate: string;
   managerTemplate: string;
   replacementTemplate: string;
@@ -22,16 +28,33 @@ export const DEFAULT_TELEGRAM_SETTINGS: TelegramSettings = {
   notifyManager: true,
   notifyReplacement: true,
   hrChatId: '',
+  notifyTeamGroup: false,
+  teamGroupChatId: '',
+  teamGroupDaysBefore: [7],
   notifyOnSubmit: true,
   notifyOnDecision: true,
+  scheduleHour: 9,
+  scheduleTimezone: 'Europe/Moscow',
   appsScriptUrl: '',
   employeeTemplate:
     '🌴 <b>Напоминание о предстоящем отпуске</b>\n\nЗдравствуйте, {{name}}!\nВаш отпуск начинается <b>{{daysLeftText}}</b>: с <b>{{startDate}}</b> по <b>{{endDate}}</b> ({{days}} дн.).\nЗаместитель: {{replacement}}\n\nНе забудьте передать задачи и скачать заявление в системе.',
   managerTemplate:
     '📅 <b>Скоро отпуск в отделе «{{department}}»</b>\n\nСотрудник <b>{{name}}</b> уходит в отпуск <b>{{daysLeftText}}</b>: с <b>{{startDate}}</b> по <b>{{endDate}}</b> ({{days}} дн.).\nЗаместитель: {{replacement}}',
   replacementTemplate:
-    '🤝 <b>Напоминание о замещении</b>\n\nКоллега <b>{{name}}</b> ({{department}}) уходит в отпуск <b>{{daysLeftText}}</b>: с <b>{{startDate}}</b> по <b>{{endDate}}</b> ({{days}} дн.).\nВы назначены заместителем на этот период.'
+    '🤝 <b>Напоминание о замещении</b>\n\nКоллега <b>{{name}}</b> ({{department}}) уходит в отпуск <b>{{daysLeftText}}</b>: с <b>{{startDate}}</b> по <b>{{endDate}}</b> ({{days}} дн.).\nВы назначены заместителем на этот период.',
+  teamGroupTemplate:
+    '📢 <b>Предстоящий отпуск в команде</b>\n\nНапоминаем: <b>{{daysLeftText}}</b> у сотрудника <b>{{name}}</b> ({{department}}) запланирован отпуск — с <b>{{startDate}}</b> по <b>{{endDate}}</b> ({{days}} дн.).\nЗаместитель: {{replacement}}.\n\nУчтите это в работе!'
 };
+
+export interface TelegramTriggerStatus {
+  supported: boolean;
+  installed: boolean;
+  hour?: number | null;
+  timezone?: string;
+  lastRunAt?: string | null;
+  lastRunSummary?: string | null;
+  error?: string;
+}
 
 export interface TelegramBotStatus {
   configured: boolean;
@@ -40,6 +63,7 @@ export interface TelegramBotStatus {
   bot?: { username?: string; firstName?: string };
   botError?: string;
   backendUnavailable?: boolean;
+  trigger?: TelegramTriggerStatus;
 }
 
 export interface TelegramChatCandidate {
@@ -378,8 +402,121 @@ export async function sendTelegramMessage(
   }
 }
 
+const OUTDATED_GAS_ERROR =
+  'Ваш Google Apps Script ещё не обновлён. Вставьте новую версию google-apps-script/Code.gs в script.google.com и опубликуйте новое развёртывание.';
+
+export async function setupTelegramDailyTrigger(params: {
+  hour: number;
+  timezone: string;
+  sessionToken?: string | null;
+  authUserId?: string | number;
+  authPassword?: string;
+  firebaseIdToken?: string;
+}): Promise<{
+  ok: boolean;
+  trigger?: TelegramTriggerStatus;
+  sessionToken?: string;
+  requiresAuth?: boolean;
+  error?: string;
+}> {
+  if (!isAppsScriptBackend()) {
+    return {
+      ok: false,
+      error: 'Ежедневный фоновый триггер настраивается при подключённом Google Apps Script.'
+    };
+  }
+  try {
+    const data = await postAppsScript({
+      action: 'setupTrigger',
+      hour: params.hour,
+      timezone: params.timezone,
+      sessionToken: params.sessionToken,
+      authUserId: params.authUserId,
+      authPassword: params.authPassword,
+      firebaseIdToken: params.firebaseIdToken
+    });
+    if (!data) return { ok: false, error: OUTDATED_GAS_ERROR };
+    if (!data.ok && /неизвестное действие/i.test(data.error || '')) {
+      return { ok: false, error: OUTDATED_GAS_ERROR };
+    }
+    return data;
+  } catch (err: any) {
+    return { ok: false, error: err?.message || 'Ошибка сети при настройке расписания' };
+  }
+}
+
+export async function removeTelegramDailyTrigger(params: {
+  sessionToken?: string | null;
+  authUserId?: string | number;
+  authPassword?: string;
+  firebaseIdToken?: string;
+}): Promise<{
+  ok: boolean;
+  trigger?: TelegramTriggerStatus;
+  sessionToken?: string;
+  requiresAuth?: boolean;
+  error?: string;
+}> {
+  if (!isAppsScriptBackend()) {
+    return { ok: false, error: 'Google Apps Script не подключён.' };
+  }
+  try {
+    const data = await postAppsScript({
+      action: 'removeTrigger',
+      sessionToken: params.sessionToken,
+      authUserId: params.authUserId,
+      authPassword: params.authPassword,
+      firebaseIdToken: params.firebaseIdToken
+    });
+    if (!data) return { ok: false, error: OUTDATED_GAS_ERROR };
+    if (!data.ok && /неизвестное действие/i.test(data.error || '')) {
+      return { ok: false, error: OUTDATED_GAS_ERROR };
+    }
+    return data;
+  } catch (err: any) {
+    return { ok: false, error: err?.message || 'Ошибка сети при отключении расписания' };
+  }
+}
+
+export async function runTelegramDailyNow(params: {
+  sessionToken?: string | null;
+  authUserId?: string | number;
+  authPassword?: string;
+  firebaseIdToken?: string;
+}): Promise<{
+  ok: boolean;
+  sentMessages?: number;
+  processedVacations?: number;
+  errors?: string[];
+  summary?: string;
+  trigger?: TelegramTriggerStatus;
+  sessionToken?: string;
+  requiresAuth?: boolean;
+  error?: string;
+}> {
+  if (!isAppsScriptBackend()) {
+    return { ok: false, error: 'Google Apps Script не подключён.' };
+  }
+  try {
+    const data = await postAppsScript({
+      action: 'runDailyNow',
+      sessionToken: params.sessionToken,
+      authUserId: params.authUserId,
+      authPassword: params.authPassword,
+      firebaseIdToken: params.firebaseIdToken
+    });
+    if (!data) return { ok: false, error: OUTDATED_GAS_ERROR };
+    if (!data.ok && /неизвестное действие/i.test(data.error || '')) {
+      return { ok: false, error: OUTDATED_GAS_ERROR };
+    }
+    return data;
+  } catch (err: any) {
+    return { ok: false, error: err?.message || 'Ошибка сети при запуске рассылки' };
+  }
+}
+
 export interface UpcomingReminderRecipient {
-  role: 'employee' | 'manager' | 'replacement' | 'hr';
+  role: 'employee' | 'manager' | 'replacement' | 'hr' | 'team';
   label: string;
   name: string;
   chatId: string;
@@ -390,9 +527,13 @@ export interface UpcomingReminderCandidate {
   vacation: any;
   employee: any;
   diffDays: number;
-  milestone: number;
+  milestone: number | null;
   milestonesToMark: number[];
+  teamMilestone: number | null;
+  teamMilestonesToMark: number[];
   alreadySent: boolean;
+  personalAlreadySent: boolean;
+  teamAlreadySent: boolean;
   recipients: UpcomingReminderRecipient[];
   missingIdsCount: number;
 }
@@ -408,16 +549,30 @@ export function evaluateUpcomingVacationsForTelegram({
   holidays: any;
   settings: TelegramSettings;
 }): UpcomingReminderCandidate[] {
-  const thresholds = Array.from(
+  const personalThresholds = Array.from(
     new Set((settings.reminderDaysBefore || [7, 1]).map(Number).filter((n) => !isNaN(n) && n >= 0))
-  ).sort((a, b) => a - b); // ascending: e.g. [0, 1, 3, 7, 14]
+  ).sort((a, b) => a - b);
 
-  if (thresholds.length === 0) return [];
+  const teamEnabled = Boolean(settings.notifyTeamGroup);
+  const teamThresholds = teamEnabled
+    ? Array.from(
+        new Set(
+          (Array.isArray(settings.teamGroupDaysBefore) ? settings.teamGroupDaysBefore : [7])
+            .map(Number)
+            .filter((n) => !isNaN(n) && n >= 0)
+        )
+      ).sort((a, b) => a - b)
+    : [];
+
+  const personalMax = personalThresholds.length > 0 ? personalThresholds[personalThresholds.length - 1] : -1;
+  const teamMax = teamThresholds.length > 0 ? teamThresholds[teamThresholds.length - 1] : -1;
+  const overallMax = Math.max(personalMax, teamMax);
+
+  if (overallMax < 0) return [];
 
   const today = new Date();
   today.setHours(0, 0, 0, 0);
   const todayMs = today.getTime();
-  const maxThreshold = thresholds[thresholds.length - 1];
 
   const results: UpcomingReminderCandidate[] = [];
 
@@ -430,18 +585,22 @@ export function evaluateUpcomingVacationsForTelegram({
     startObj.setHours(0, 0, 0, 0);
     const diffDays = Math.round((startObj.getTime() - todayMs) / (1000 * 60 * 60 * 24));
 
-    if (diffDays < 0 || diffDays > maxThreshold) return;
+    if (diffDays < 0 || diffDays > overallMax) return;
 
-    // Pick the tightest threshold >= diffDays (e.g., if thresholds=[1,3,7,14] and diffDays=5, milestone=7)
-    const eligibleThresholds = thresholds.filter((t) => diffDays <= t);
-    if (eligibleThresholds.length === 0) return;
-
-    const milestone = eligibleThresholds[0];
+    const personalEligible = personalThresholds.filter((t) => diffDays <= t);
+    const milestone = personalEligible.length > 0 ? personalEligible[0] : null;
     const sentMap: Record<string, any> = v.telegramNotified || {};
-    const alreadySent = Boolean(sentMap[String(milestone)]);
+    const personalAlreadySent = milestone === null ? true : Boolean(sentMap[String(milestone)]);
 
-    // Mark all thresholds >= diffDays so earlier missed thresholds don't fire later
-    const milestonesToMark = eligibleThresholds;
+    const teamEligible = teamThresholds.filter((t) => diffDays <= t);
+    const teamMilestone = teamEligible.length > 0 ? teamEligible[0] : null;
+    const teamSentMap: Record<string, any> = v.telegramTeamNotified || {};
+    const teamHasValidChat = isValidTelegramId(settings.teamGroupChatId);
+    const teamAlreadySent = !teamEnabled || teamMilestone === null ? true : Boolean(teamSentMap[String(teamMilestone)]);
+
+    if (milestone === null && teamMilestone === null) return;
+
+    const alreadySent = personalAlreadySent && teamAlreadySent;
 
     const replacement = v.replacementId ? users.find((u: any) => u.id === v.replacementId) : null;
     const manager = getApproverForUser(emp, users);
@@ -467,17 +626,17 @@ export function evaluateUpcomingVacationsForTelegram({
     const seenChatIds = new Set<string>();
     let missingIdsCount = 0;
 
-    if (settings.notifyEmployee) {
-      if (isValidTelegramId(emp.telegramId)) {
-        const cid = String(emp.telegramId).trim();
-        seenChatIds.add(cid);
+    if (teamEnabled && teamMilestone !== null && !teamAlreadySent) {
+      if (teamHasValidChat) {
+        const teamCid = String(settings.teamGroupChatId).trim();
+        seenChatIds.add(teamCid);
         recipients.push({
-          role: 'employee',
-          label: 'Сотрудник',
-          name: formatShortName(emp.name),
-          chatId: cid,
+          role: 'team',
+          label: 'Группа команды',
+          name: 'Команда',
+          chatId: teamCid,
           message: renderTelegramTemplate(
-            settings.employeeTemplate || DEFAULT_TELEGRAM_SETTINGS.employeeTemplate,
+            settings.teamGroupTemplate || DEFAULT_TELEGRAM_SETTINGS.teamGroupTemplate,
             templateVars
           )
         });
@@ -486,64 +645,87 @@ export function evaluateUpcomingVacationsForTelegram({
       }
     }
 
-    if (settings.notifyManager && manager && manager.id !== emp.id) {
-      if (isValidTelegramId(manager.telegramId)) {
-        const cid = String(manager.telegramId).trim();
-        if (!seenChatIds.has(cid)) {
-          seenChatIds.add(cid);
+    if (milestone !== null && !personalAlreadySent) {
+      if (settings.notifyEmployee) {
+        if (isValidTelegramId(emp.telegramId)) {
+          const cid = String(emp.telegramId).trim();
+          if (!seenChatIds.has(cid)) {
+            seenChatIds.add(cid);
+            recipients.push({
+              role: 'employee',
+              label: 'Сотрудник',
+              name: formatShortName(emp.name),
+              chatId: cid,
+              message: renderTelegramTemplate(
+                settings.employeeTemplate || DEFAULT_TELEGRAM_SETTINGS.employeeTemplate,
+                templateVars
+              )
+            });
+          }
+        } else {
+          missingIdsCount += 1;
+        }
+      }
+
+      if (settings.notifyManager && manager && manager.id !== emp.id) {
+        if (isValidTelegramId(manager.telegramId)) {
+          const cid = String(manager.telegramId).trim();
+          if (!seenChatIds.has(cid)) {
+            seenChatIds.add(cid);
+            recipients.push({
+              role: 'manager',
+              label: 'Руководитель',
+              name: formatShortName(manager.name),
+              chatId: cid,
+              message: renderTelegramTemplate(
+                settings.managerTemplate || DEFAULT_TELEGRAM_SETTINGS.managerTemplate,
+                templateVars
+              )
+            });
+          }
+        } else {
+          missingIdsCount += 1;
+        }
+      }
+
+      if (settings.notifyReplacement && replacement && replacement.id !== emp.id) {
+        if (isValidTelegramId(replacement.telegramId)) {
+          const cid = String(replacement.telegramId).trim();
+          if (!seenChatIds.has(cid)) {
+            seenChatIds.add(cid);
+            recipients.push({
+              role: 'replacement',
+              label: 'Заместитель',
+              name: formatShortName(replacement.name),
+              chatId: cid,
+              message: renderTelegramTemplate(
+                settings.replacementTemplate || DEFAULT_TELEGRAM_SETTINGS.replacementTemplate,
+                templateVars
+              )
+            });
+          }
+        } else {
+          missingIdsCount += 1;
+        }
+      }
+
+      if (isValidTelegramId(settings.hrChatId)) {
+        const hrCid = String(settings.hrChatId).trim();
+        if (!seenChatIds.has(hrCid)) {
+          seenChatIds.add(hrCid);
           recipients.push({
-            role: 'manager',
-            label: 'Руководитель',
-            name: formatShortName(manager.name),
-            chatId: cid,
-            message: renderTelegramTemplate(
-              settings.managerTemplate || DEFAULT_TELEGRAM_SETTINGS.managerTemplate,
-              templateVars
-            )
+            role: 'hr',
+            label: 'HR / Общий чат',
+            name: 'HR-чат',
+            chatId: hrCid,
+            message:
+              `📋 <b>График отпусков (${escapeTelegramHtml(emp.department || 'Компания')})</b>\n\n` +
+              `Начинается <b>${escapeTelegramHtml(daysLeftText)}</b> — отпуск сотрудника <b>${escapeTelegramHtml(
+                formatShortName(emp.name)
+              )}</b>: ${escapeTelegramHtml(startStr)} — ${escapeTelegramHtml(endStr)} (${days} дн.).\n` +
+              `Заместитель: ${escapeTelegramHtml(replacementName)}`
           });
         }
-      } else {
-        missingIdsCount += 1;
-      }
-    }
-
-    if (settings.notifyReplacement && replacement && replacement.id !== emp.id) {
-      if (isValidTelegramId(replacement.telegramId)) {
-        const cid = String(replacement.telegramId).trim();
-        if (!seenChatIds.has(cid)) {
-          seenChatIds.add(cid);
-          recipients.push({
-            role: 'replacement',
-            label: 'Заместитель',
-            name: formatShortName(replacement.name),
-            chatId: cid,
-            message: renderTelegramTemplate(
-              settings.replacementTemplate || DEFAULT_TELEGRAM_SETTINGS.replacementTemplate,
-              templateVars
-            )
-          });
-        }
-      } else {
-        missingIdsCount += 1;
-      }
-    }
-
-    if (isValidTelegramId(settings.hrChatId)) {
-      const hrCid = String(settings.hrChatId).trim();
-      if (!seenChatIds.has(hrCid)) {
-        seenChatIds.add(hrCid);
-        recipients.push({
-          role: 'hr',
-          label: 'HR / Общий чат',
-          name: 'HR-чат',
-          chatId: hrCid,
-          message:
-            `📋 <b>График отпусков (${escapeTelegramHtml(emp.department || 'Компания')})</b>\n\n` +
-            `Через <b>${escapeTelegramHtml(daysLeftText)}</b> начинается отпуск сотрудника <b>${escapeTelegramHtml(
-              formatShortName(emp.name)
-            )}</b>: ${escapeTelegramHtml(startStr)} — ${escapeTelegramHtml(endStr)} (${days} дн.).\n` +
-            `Заместитель: ${escapeTelegramHtml(replacementName)}`
-        });
       }
     }
 
@@ -552,8 +734,12 @@ export function evaluateUpcomingVacationsForTelegram({
       employee: emp,
       diffDays,
       milestone,
-      milestonesToMark,
+      milestonesToMark: personalEligible,
+      teamMilestone,
+      teamMilestonesToMark: teamEligible,
       alreadySent,
+      personalAlreadySent,
+      teamAlreadySent,
       recipients,
       missingIdsCount
     });
@@ -574,7 +760,11 @@ export async function processUpcomingTelegramReminders({
   users: any[];
   holidays: any;
   settings: TelegramSettings;
-  onMarkSent: (vacation: any, milestonesToMark: number[]) => Promise<void>;
+  onMarkSent: (
+    vacation: any,
+    personalMilestonesToMark: number[],
+    teamMilestonesToMark: number[]
+  ) => Promise<void>;
   inFlightKeys?: Set<string>;
 }): Promise<{ sentMessages: number; processedVacations: number; errors: string[] }> {
   const candidates = evaluateUpcomingVacationsForTelegram({
@@ -589,25 +779,31 @@ export async function processUpcomingTelegramReminders({
   const errors: string[] = [];
 
   for (const item of candidates) {
-    const docKey = `${item.vacation._docId || item.vacation.id}:${item.milestone}`;
+    const docKey = `${item.vacation._docId || item.vacation.id}:${item.milestone ?? 'x'}:${item.teamMilestone ?? 'x'}`;
     if (inFlightKeys?.has(docKey)) continue;
     inFlightKeys?.add(docKey);
 
-    let anySuccessForVacation = false;
+    let personalSuccess = false;
+    let teamSuccess = false;
     for (const r of item.recipients) {
       const resp = await sendTelegramMessage(r.chatId, r.message);
       if (resp.ok) {
         sentMessages += 1;
-        anySuccessForVacation = true;
+        if (r.role === 'team') teamSuccess = true;
+        else personalSuccess = true;
       } else {
         errors.push(`${r.name} (${r.label}): ${resp.error || 'ошибка отправки'}`);
       }
     }
 
-    if (anySuccessForVacation) {
+    if (personalSuccess || teamSuccess) {
       processedVacations += 1;
       try {
-        await onMarkSent(item.vacation, item.milestonesToMark);
+        await onMarkSent(
+          item.vacation,
+          personalSuccess ? item.milestonesToMark : [],
+          teamSuccess ? item.teamMilestonesToMark : []
+        );
       } catch (e: any) {
         errors.push(`Не удалось сохранить отметку отправки: ${e?.message || 'ошибка БД'}`);
       }
