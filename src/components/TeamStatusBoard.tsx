@@ -18,6 +18,7 @@ import {
 } from 'lucide-react';
 import { useAppContext } from '../context/AppContext';
 import { countBillableDays, formatShortName, isWeekend, parseDateLocalObj } from '../lib/utils';
+import { getContrastTextColor, mergeBrandingSettings } from '../lib/branding';
 
 interface TeamStatusBoardProps {
   onExit: () => void;
@@ -68,7 +69,9 @@ export const TeamStatusBoard: React.FC<TeamStatusBoardProps> = ({
   initialTvMode = false,
   initialTheme
 }) => {
-  const { users, departments, vacations, holidays } = useAppContext();
+  const { users, departments, vacations, holidays, brandingSettings } = useAppContext();
+  const branding = useMemo(() => mergeBrandingSettings(brandingSettings), [brandingSettings]);
+  const accentTextColor = getContrastTextColor(branding.accentColor);
 
   const [now, setNow] = useState<Date>(() => new Date());
   const [selectedDept, setSelectedDept] = useState<string>(initialDept || 'ALL');
@@ -302,15 +305,24 @@ export const TeamStatusBoard: React.FC<TeamStatusBoardProps> = ({
           }`}
         >
           <div className="flex items-center gap-3.5">
-            <div className="w-11 h-11 rounded-xl bg-blue-600 text-white flex items-center justify-center shadow-sm shrink-0">
-              <Calendar className="w-6 h-6" />
+            <div
+              className={`w-11 h-11 rounded-xl flex items-center justify-center shadow-sm shrink-0 overflow-hidden ${
+                branding.logoDataUrl ? 'bg-white border border-gray-200 p-1.5' : ''
+              }`}
+              style={branding.logoDataUrl ? undefined : { backgroundColor: branding.accentColor, color: accentTextColor }}
+            >
+              {branding.logoDataUrl ? (
+                <img src={branding.logoDataUrl} alt={branding.appName} className="w-full h-full object-contain" />
+              ) : (
+                <Calendar className="w-6 h-6" />
+              )}
             </div>
             <div>
               <h1 className="text-xl sm:text-2xl font-bold tracking-tight leading-tight">
                 Статус команды
               </h1>
-              <p className={`text-xs sm:text-sm capitalize ${mutedText}`}>
-                {formattedDate}
+              <p className={`text-xs sm:text-sm ${mutedText}`}>
+                {branding.companyName} · <span className="capitalize">{formattedDate}</span>
               </p>
             </div>
           </div>
@@ -392,7 +404,8 @@ export const TeamStatusBoard: React.FC<TeamStatusBoardProps> = ({
               <button
                 type="button"
                 onClick={onExit}
-                className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold transition-colors"
+                className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg hover:opacity-90 text-xs font-semibold transition-opacity"
+                style={{ backgroundColor: branding.accentColor, color: accentTextColor }}
               >
                 <ArrowLeft className="w-3.5 h-3.5" />
                 <span>В график</span>

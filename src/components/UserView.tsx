@@ -11,7 +11,7 @@ import { ViewportModal } from './ViewportModal';
 import { generateVacationDocument } from '../lib/documentGenerator';
 
 export const UserView = ({ onAdd, onUpdate, onDel, calendarProps }: any) => {
-    const { currentUser: user, users, vacations: vacs, holidays, emailTemplates } = useAppContext();
+    const { currentUser: user, users, vacations: vacs, holidays, emailTemplates, brandingSettings } = useAppContext();
     const [sel, setSel] = useState<{ start: Date | null; end: Date | null; count: number; pickingEnd: boolean }>({
         start: null,
         end: null,
@@ -345,7 +345,7 @@ export const UserView = ({ onAdd, onUpdate, onDel, calendarProps }: any) => {
                                             <button
                                                 onClick={async (e) => {
                                                     const yPos = e.pageY;
-                                                    await generateVacationDocument(user, v.startDate, v.endDate, countBillableDays(v.startDate, v.endDate, holidays));
+                                                    await generateVacationDocument(user, v.startDate, v.endDate, countBillableDays(v.startDate, v.endDate, holidays), brandingSettings);
                                                     let msg = emailTemplates?.downloadPopupMessage || '{{name}}, распечатай скачанное заявление, подпиши и отправь скан на почту buh@test.ru';
                                                     msg = msg.replace(/{{name}}/g, formatShortName(user.name));
                                                     setDownloadPopup({ msg, y: yPos });

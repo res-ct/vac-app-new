@@ -1,13 +1,16 @@
 import React, { useState, useMemo } from 'react';
-import { LogIn, User, Calendar, Lock, Search, Settings, X, Monitor } from 'lucide-react';
+import { LogIn, User, Calendar, Lock, Search, Settings, X } from 'lucide-react';
 import { useAppContext } from '../context/AppContext';
 import { auth } from '../firebase';
 import { signInWithPopup, GoogleAuthProvider } from 'firebase/auth';
 import { createServerAuthSession } from '../lib/telegram';
 import { PWAInstallButton } from './PWAInstallButton';
+import { getContrastTextColor, mergeBrandingSettings } from '../lib/branding';
 
-export const LoginScreen = ({ onLogin, onOpenStatusBoard }: any) => {
-    const { users, authSettings } = useAppContext();
+export const LoginScreen = ({ onLogin }: any) => {
+    const { users, authSettings, brandingSettings } = useAppContext();
+    const branding = useMemo(() => mergeBrandingSettings(brandingSettings), [brandingSettings]);
+    const accentTextColor = getContrastTextColor(branding.accentColor);
     const [selectedUser, setSelectedUser] = useState('');
     const [password, setPassword] = useState('');
     const [error, setError] = useState('');
@@ -126,7 +129,7 @@ export const LoginScreen = ({ onLogin, onOpenStatusBoard }: any) => {
                     </button>
                 )}
                 
-                <div className="text-center mb-8"><div className="bg-blue-600 w-16 h-16 rounded-2xl flex items-center justify-center mx-auto mb-4 shadow-lg shadow-blue-200"><Calendar className="w-8 h-8 text-white" /></div><h1 className="text-2xl font-bold text-gray-900">График отпусков</h1><p className="text-gray-500 mt-2">Управление отпусками сотрудников</p></div>
+                <div className="text-center mb-8"><div className={`w-16 h-16 rounded-2xl flex items-center justify-center mx-auto mb-4 shadow-md overflow-hidden ${branding.logoDataUrl ? 'bg-white border border-gray-200 p-2' : ''}`} style={branding.logoDataUrl ? undefined : { backgroundColor: branding.accentColor, color: accentTextColor }}>{branding.logoDataUrl ? <img src={branding.logoDataUrl} alt={branding.appName} className="w-full h-full object-contain" /> : <Calendar className="w-8 h-8" />}</div><h1 className="text-2xl font-bold text-gray-900">{branding.appName}</h1><p className="text-gray-500 mt-2 text-sm">Управление отпусками сотрудников</p></div>
                 {error && <div className="bg-red-50 text-red-600 p-3 rounded-lg text-sm mb-6 text-center border border-red-100">{error}</div>}
                 
                 {showAdminPrompt ? (
@@ -194,7 +197,7 @@ export const LoginScreen = ({ onLogin, onOpenStatusBoard }: any) => {
                                     </div>
                                 </div>
                                 <div><label className="block text-sm font-medium text-gray-700 mb-1">Пароль</label><div className="relative"><input type="password" value={password} onChange={(e) => setPassword(e.target.value)} className="w-full pl-10 pr-4 py-3 border border-gray-300 rounded-xl outline-none focus:ring-2 focus:ring-blue-500 focus:border-transparent bg-gray-50" placeholder="Введите пароль" /><Lock className="w-5 h-5 text-gray-400 absolute left-3 top-3.5 pointer-events-none" /></div></div>
-                                <button type="submit" disabled={!selectedUser || !password} className="w-full bg-blue-600 text-white py-3 rounded-xl font-bold hover:bg-blue-700 transition-colors disabled:opacity-50 disabled:cursor-not-allowed flex items-center justify-center gap-2 shadow-lg shadow-blue-200"><LogIn className="w-5 h-5" /> Войти в систему</button>
+                                <button type="submit" disabled={!selectedUser || !password} className="w-full py-3 rounded-xl font-bold hover:opacity-90 transition-opacity disabled:opacity-50 disabled:cursor-not-allowed flex items-center justify-center gap-2 shadow-md" style={{ backgroundColor: branding.accentColor, color: accentTextColor }}><LogIn className="w-5 h-5" /> Войти в систему</button>
                             </form>
                         )}
                         {(authSettings.google || authSettings.yandex) && authSettings.password && <div className="mt-6 flex items-center"><div className="flex-grow border-t border-gray-200"></div><span className="flex-shrink-0 mx-4 text-gray-400 text-sm">или</span><div className="flex-grow border-t border-gray-200"></div></div>}
@@ -219,16 +222,6 @@ export const LoginScreen = ({ onLogin, onOpenStatusBoard }: any) => {
                 )}
 
                 <div className="mt-6 pt-4 border-t border-gray-100 flex flex-wrap items-center justify-center gap-2.5">
-                    {onOpenStatusBoard && (
-                        <button
-                            type="button"
-                            onClick={onOpenStatusBoard}
-                            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-gray-200 bg-gray-50 hover:bg-gray-100 text-xs font-semibold text-gray-700 transition-colors"
-                        >
-                            <Monitor className="w-3.5 h-3.5 text-sky-600" />
-                            Статус команды
-                        </button>
-                    )}
                     <PWAInstallButton />
                 </div>
             </div>

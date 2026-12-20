@@ -1,9 +1,18 @@
-import { Document, Paragraph, TextRun, Packer, AlignmentType, convertInchesToTwip } from 'docx';
+import { Document, Paragraph, TextRun, Packer, AlignmentType } from 'docx';
 import { saveAs } from 'file-saver';
 import { parseDateLocalObj } from './utils';
+import { BrandingSettings, mergeBrandingSettings } from './branding';
 
-export const generateVacationDocument = async (user: any, startDate: string, endDate: string, daysCount: number) => {
+export const generateVacationDocument = async (
+    user: any,
+    startDate: string,
+    endDate: string,
+    daysCount: number,
+    brandingInput?: Partial<BrandingSettings> | null
+) => {
+    const branding = mergeBrandingSettings(brandingInput);
     const sDate = parseDateLocalObj(startDate);
+    const eDate = parseDateLocalObj(endDate);
     
     // Formatting date as '«14» июля'
     const genitiveMonths = [
@@ -18,10 +27,9 @@ export const generateVacationDocument = async (user: any, startDate: string, end
     const currentDay = currentDt.getDate().toString().padStart(2, '0');
 
     const getGenitiveName = (nameStr: string) => {
-        const parts = nameStr.trim().split(/\s+/);
+        const parts = (nameStr || '').trim().split(/\s+/);
         if (parts.length >= 2) {
             let [lastName, firstName, patronymic] = parts;
-            // lastName
             if (lastName.endsWith('ов') || lastName.endsWith('ев') || lastName.endsWith('ин') || lastName.endsWith('ын')) lastName += 'а';
             else if (lastName.endsWith('ова') || lastName.endsWith('ева') || lastName.endsWith('ина') || lastName.endsWith('ына')) lastName = lastName.slice(0, -1) + 'ой';
             else if (lastName.endsWith('ий')) lastName = lastName.slice(0, -2) + 'ого';
@@ -41,18 +49,18 @@ export const generateVacationDocument = async (user: any, startDate: string, end
 
             return `${lastName} ${firstName ? firstName[0] + '.' : ''}${patronymic ? patronymic[0] + '.' : ''}`;
         }
-        return nameStr;
+        return nameStr || '';
     };
 
     const getGenitivePosition = (posStr: string) => {
         if (!posStr) return '';
         const words = posStr.trim().split(/\s+/);
-        let result = [];
+        const result = [];
         let foundNoun = false;
         
         for (let i = 0; i < words.length; i++) {
             let word = words[i];
-            let lWord = word.toLowerCase();
+            const lWord = word.toLowerCase();
             
             if (lWord === 'по' || lWord === 'в' || lWord === 'на' || lWord === 'и') {
                 foundNoun = true;
@@ -61,7 +69,7 @@ export const generateVacationDocument = async (user: any, startDate: string, end
             }
             
             if (!foundNoun) {
-                let isAdjective = lWord.endsWith('ий') || lWord.endsWith('ый') || lWord.endsWith('ая') || lWord.endsWith('яя');
+                const isAdjective = lWord.endsWith('ий') || lWord.endsWith('ый') || lWord.endsWith('ая') || lWord.endsWith('яя');
                 
                 if (lWord.endsWith('ий')) word = word.slice(0, -2) + 'его';
                 else if (lWord.endsWith('ый')) word = word.slice(0, -2) + 'ого';
@@ -84,10 +92,20 @@ export const generateVacationDocument = async (user: any, startDate: string, end
         }
         return result.join(' ').toLowerCase();
     };
+
+    const bodyText = branding.docxBodyTemplate
+        .replace(/{{\s*day\s*}}/g, String(day))
+        .replace(/{{\s*month\s*}}/g, formattedMonth)
+        .replace(/{{\s*year\s*}}/g, String(sDate.getFullYear()))
+        .replace(/{{\s*days\s*}}/g, String(daysCount))
+        .replace(/{{\s*startDate\s*}}/g, sDate.toLocaleDateString('ru-RU'))
+        .replace(/{{\s*endDate\s*}}/g, eDate.toLocaleDateString('ru-RU'))
+        .replace(/{{\s*name\s*}}/g, user.name || '')
+        .replace(/{{\s*company\s*}}/g, branding.companyName);
     
     // Create document
     const doc = new Document({
-        creator: "Graphik Otpuskov",
+        creator: branding.appName || 'График отпусков',
         title: "Заявление на отпуск",
         description: "Заявление на ежегодный основной оплачиваемый отпуск",
         styles: {
@@ -103,9 +121,9 @@ export const generateVacationDocument = async (user: any, startDate: string, end
         sections: [{
             properties: {},
             children: [
-                new Paragraph({ alignment: AlignmentType.RIGHT, children: [new TextRun("Генеральному директору")] }),
-                new Paragraph({ alignment: AlignmentType.RIGHT, children: [new TextRun("ООО «РЭС - Креативные технологии»")] }),
-                new Paragraph({ alignment: AlignmentType.RIGHT, children: [new TextRun("Староверову Е.А.")] }),
+                new Paragraph({ alignment: AlignmentType.RIGHT, children: [new TextRun(branding.ceoPosition)] }),
+                new Paragraph({ alignment: AlignmentType.RIGHT, children: [new TextRun(branding.companyName)] }),
+                new Paragraph({ alignment: AlignmentType.RIGHT, children: [new TextRun(branding.ceoName)] }),
                 new Paragraph({ alignment: AlignmentType.RIGHT, children: [new TextRun(`от ${getGenitivePosition(user.position || user.department || 'должность')}`)] }),
                 new Paragraph({ alignment: AlignmentType.RIGHT, children: [new TextRun(`${getGenitiveName(user.name)}`)] }),
                 new Paragraph({
@@ -128,7 +146,7 @@ export const generateVacationDocument = async (user: any, startDate: string, end
                 new Paragraph({
                     alignment: AlignmentType.JUSTIFIED,
                     children: [
-                        new TextRun(`Прошу предоставить мне ежегодный основной оплачиваемый отпуск с «${day}» ${formattedMonth} ${sDate.getFullYear()} года продолжительностью ${daysCount} календарных дней.`),
+                        new TextRun(bodyText),
                     ],
                 }),
                 new Paragraph({

@@ -3,13 +3,14 @@ import { Save, Download, Upload } from 'lucide-react';
 import { useAppContext } from '../context/AppContext';
 import { writeBatch, doc } from 'firebase/firestore';
 import { db, appId } from '../firebase';
+import { mergeBrandingSettings } from '../lib/branding';
 
 export const DatabaseBackup = () => {
-    const { users, departments, vacations, holidays, authSettings, logAction, deptDocs } = useAppContext();
+    const { users, vacations, holidays, authSettings, brandingSettings, logAction, deptDocs } = useAppContext();
     const fileRef = useRef<HTMLInputElement>(null);
 
     const handleExport = () => {
-        const data = { users, deptDocs, vacations, holidays, authSettings };
+        const data = { users, deptDocs, vacations, holidays, authSettings, brandingSettings };
         const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
         const link = document.createElement('a');
         link.href = URL.createObjectURL(blob);
@@ -31,6 +32,7 @@ export const DatabaseBackup = () => {
                 if (data.deptDocs) data.deptDocs.forEach((d: any) => batch.set(doc(db, 'artifacts', appId, 'public', 'data', 'departments', d.id), d));
                 if (data.holidays) batch.set(doc(db, 'artifacts', appId, 'public', 'data', 'settings', 'holidays'), data.holidays);
                 if (data.authSettings) batch.set(doc(db, 'artifacts', appId, 'public', 'data', 'settings', 'auth'), data.authSettings);
+                if (data.brandingSettings) batch.set(doc(db, 'artifacts', appId, 'public', 'data', 'settings', 'branding'), mergeBrandingSettings(data.brandingSettings));
                 await batch.commit();
                 logAction('SYSTEM_RESTORE', 'База восстановлена из бэкапа');
                 alert('База данных успешно восстановлена!');

@@ -19,6 +19,7 @@ import {
   sendTelegramSubmitNotification,
   setRuntimeAppsScriptUrl
 } from './lib/telegram';
+import { BrandingSettings, DEFAULT_BRANDING_SETTINGS, mergeBrandingSettings } from './lib/branding';
 import { Header } from './components/Header';
 import { LoginScreen } from './components/LoginScreen';
 import { UserView } from './components/UserView';
@@ -131,6 +132,7 @@ export default function App() {
     downloadPopupMessage: '{{name}}, распечатай скачанное заявление, подпиши и отправь скан на почту buh@test.ru'
   });
   const [telegramSettings, setTelegramSettings] = useState<TelegramSettings>(DEFAULT_TELEGRAM_SETTINGS);
+  const [brandingSettings, setBrandingSettings] = useState<BrandingSettings>(DEFAULT_BRANDING_SETTINGS);
   const [serverSessionToken, setServerSessionToken] = useState<string | null>(null);
   const [auditLogs, setAuditLogs] = useState<any[]>([]);
   const [isReady, setIsReady] = useState<boolean>(() => Boolean(initialSession?.user));
@@ -301,6 +303,17 @@ export default function App() {
       (err) => console.error("Telegram settings snapshot error:", err)
     );
 
+    const unsubBranding = onSnapshot(doc(db, 'artifacts', appId, 'public', 'data', 'settings', 'branding'),
+      (snap) => {
+        if (snap.exists()) {
+          setBrandingSettings(mergeBrandingSettings(snap.data() as Partial<BrandingSettings>));
+        } else {
+          setBrandingSettings(DEFAULT_BRANDING_SETTINGS);
+        }
+      },
+      (err) => console.error("Branding settings snapshot error:", err)
+    );
+
     const unsubFirebase = onAuthStateChanged(auth, () => {
       setIsReady(true);
     });
@@ -313,9 +326,20 @@ export default function App() {
       unsubAuth();
       unsubEmailTpls();
       unsubTelegram();
+      unsubBranding();
       unsubFirebase();
     };
   }, []);
+
+  // Sync browser tab title and theme-color with branding settings
+  useEffect(() => {
+    const merged = mergeBrandingSettings(brandingSettings);
+    document.title = merged.appName;
+    const themeMeta = document.querySelector('meta[name="theme-color"]');
+    if (themeMeta) {
+      themeMeta.setAttribute('content', merged.accentColor);
+    }
+  }, [brandingSettings]);
 
   // Subscribe to audit_logs ONLY when Admin panel is active (avoids global re-renders on every action)
   const isAdminPanelActive = currentUser?.role === 'admin' || (currentUser?.role === 'ceo' && isCeoAdminView);
@@ -613,6 +637,13 @@ export default function App() {
     await setDoc(doc(db, 'artifacts', appId, 'public', 'data', 'settings', 'telegram'), newSettings);
   }, []);
 
+  const updateBrandingSettings = useCallback(async (newBranding: BrandingSettings) => {
+    await setDoc(
+      doc(db, 'artifacts', appId, 'public', 'data', 'settings', 'branding'),
+      mergeBrandingSettings(newBranding)
+    );
+  }, []);
+
   const calendarProps = useMemo(() => ({
     currentMonthDate,
     setCurrentMonthDate,
@@ -624,7 +655,15 @@ export default function App() {
     setViewMode
   }), [currentMonthDate, viewMode]);
 
-  const loginContextValue = useMemo(() => ({ users, authSettings }), [users, authSettings]);
+  const loginContextValue = useMemo(
+    () => ({ users, authSettings, brandingSettings }),
+    [users, authSettings, brandingSettings]
+  );
+
+  const statusBoardContextValue = useMemo(
+    () => ({ users, departments, vacations, holidays, brandingSettings }),
+    [users, departments, vacations, holidays, brandingSettings]
+  );
 
   const appContextValue = useMemo(() => ({
     currentUser,
@@ -640,6 +679,8 @@ export default function App() {
     updateEmailTemplates,
     telegramSettings,
     updateTelegramSettings,
+    brandingSettings,
+    updateBrandingSettings,
     serverSessionToken,
     setServerSessionToken
   }), [
@@ -656,6 +697,8 @@ export default function App() {
     updateEmailTemplates,
     telegramSettings,
     updateTelegramSettings,
+    brandingSettings,
+    updateBrandingSettings,
     serverSessionToken
   ]);
 
@@ -672,7 +715,7 @@ export default function App() {
 
   if (isStatusBoardMode) {
     return (
-      <AppContext.Provider value={loginContextValue}>
+      <AppContext.Provider value={statusBoardContextValue}>
         <TeamStatusBoard
           onExit={closeStatusBoard}
           initialDept={statusUrlParams.dept}
@@ -688,7 +731,6 @@ export default function App() {
     return (
       <AppContext.Provider value={loginContextValue}>
         <LoginScreen
-          onOpenStatusBoard={openStatusBoard}
           onLogin={(user: any, serverToken?: string | null) => {
             writeSession({
               userId: user.id.toString(),

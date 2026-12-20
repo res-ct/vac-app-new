@@ -12,6 +12,7 @@ import { EmailSettings } from './EmailSettings';
 import { TelegramSettings } from './TelegramSettings';
 import { VacationRequestsTab } from './VacationRequestsTab';
 import { StatusBoardEmbedCard } from './StatusBoardEmbedCard';
+import { BrandingSettings } from './BrandingSettings';
 
 export const AdminDashboard = ({
     onBackToCeo,
@@ -63,7 +64,7 @@ export const AdminDashboard = ({
                     {activeTab === 'holidays' && <HolidayManagement />}
                     {activeTab === 'email' && <EmailSettings />}
                     {activeTab === 'telegram' && <TelegramSettings />}
-                    {activeTab === 'settings' && (<div className="grid grid-cols-1 md:grid-cols-2 gap-6"><AuthSettingsManagement /><DatabaseBackup /><StatusBoardEmbedCard /></div>)}
+                    {activeTab === 'settings' && (<div className="grid grid-cols-1 md:grid-cols-2 gap-6"><BrandingSettings /><AuthSettingsManagement /><DatabaseBackup /><StatusBoardEmbedCard /></div>)}
                     {activeTab === 'audit' && <AuditLogViewer />}
                 </div>
             </div>
